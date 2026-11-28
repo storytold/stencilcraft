@@ -6279,7 +6279,14 @@ impl StencilApp {
             self.home_body(ui);
             return;
         }
-        self.tab_strip(ui);
+        // The tab row gets the theme's panel colour: behind it the dock's canvas background
+        // shows through, which stays black in light mode.
+        egui::Frame::NONE
+            .fill(ui.visuals().panel_fill)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                self.tab_strip(ui);
+            });
         use craft_behavior::geometry::quad::{BoxAllow, BoxPart, BoxRules, BoxState, ScaleRule};
         use craft_draw::ui::pen::PenEvent;
         use craft_ui::canvas::{Canvas, CanvasScrollbars, RulerText, Rulers, ToolHost, tool_pass};
@@ -7861,12 +7868,27 @@ impl eframe::App for StencilApp {
         framework::before_input(ctx, self.theme);
     }
 
+    /// The window's background, which shows in the gaps between docked panels: the theme's
+    /// panel colour rather than eframe's default near-black, so light mode has no black seams.
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        visuals.panel_fill.to_normalized_gamma_f32()
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         framework::close_path(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         framework::before_ui(ui.ctx(), frame);
+        // egui's own visuals follow the app's theme too: panels and widgets that use egui's
+        // defaults (the tool rail, the dock's background) stayed dark in light mode.
+        let egui_theme = match self.theme {
+            stencilcraft_ui_egui::ColorTheme::Light => egui::Theme::Light,
+            stencilcraft_ui_egui::ColorTheme::Dark => egui::Theme::Dark,
+        };
+        if ui.ctx().theme() != egui_theme {
+            ui.ctx().set_theme(egui_theme);
+        }
         self.drain_control_requests(ui.ctx());
         self.handle_keyboard_shortcuts(ui.ctx());
         self.autosave_tick();

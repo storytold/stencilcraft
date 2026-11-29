@@ -88,13 +88,14 @@ repeat its first node). Segment `s` runs from node `s` to the next.
 | `shapes.set-locked` / `shapes_set_locked` | `{ids, locked}` | Locked shapes reject edits and are left out of selections. |
 | `shapes.set-hidden` / `shapes_set_hidden` | `{ids, hidden}` | Hidden shapes are not exported (SVG, DXF, G-code, tiling, cut) or selected. |
 | `query.node-count` / `query_node_count` | `{ids?}` | `{"NodeCount": {shapes, contours, nodes, linear, bezier}}`; all shapes when `ids` is empty. A node with any handle counts as bezier. |
-| `select.same-fill` / `select_same_fill` | `{id}` | `{"Selection": {ids}}`: selectable shapes with the same operation colour that are likewise filled (closed) or open. |
-| `select.same-stroke` / `select_same_stroke` | `{id}` | Selectable shapes with the same operation colour (every outline is stroked in it). |
+| `select.same-fill` / `select_same_fill` | `{id}` | `{"Selection": {ids}}`: selectable shapes with the same derived cut/engrave style that likewise have a closed contour or do not. |
+| `select.same-stroke` / `select_same_stroke` | `{id}` | Selectable shapes with the same derived cut/engrave style. |
 | `select.inverse` / `select_inverse` | `{ids}` | Selectable shapes not in `ids`. |
 
-"Selectable" means not hidden, not locked, and on a visible layer. The document stores one
-operation colour (cut/engrave) per shape, so fill and stroke differ only in whether open
-paths count.
+"Selectable" means not hidden, not locked, and on a visible layer. The same-fill and
+same-stroke queries currently compare a derived style (`engrave` for an engrave operation,
+otherwise `cut`), not actual fill/stroke colours. Same-fill additionally
+compares whether each path contains a closed contour.
 
 ## Generators and effects
 
@@ -104,16 +105,15 @@ Each is also an MCP tool (the command name with `.`/`-` turned into `_`, e.g.
 caps (20,000 stones/dots/dashes/lines/pieces, 500,000 points, 10,000 copies) return an error
 and change nothing. Shapes made by an effect are plain paths: one compound shape per source
 (a fill, a stone template, the punch points), which `generate.release` splits into one plain
-shape per contour with its tool tag cleared ("Release Effects"/"release fill"/"release
-copies"). Nothing stays live-linked to its source.
+shape per contour with its derived cut/engrave style and no specialized tool settings
+("Release Effects"/"release fill"/"release copies"). Nothing stays live-linked to its source.
 
-Tool tags. A shape may carry `tool` (`{"op": ...}`) next to its cut/engrave style; a machine
-backend is meant to run that operation instead of a plain pass (exports and the machine
-crate do not read the tag yet; until they do, a tagged path goes out by its style):
-`score {tip: fine|wide, passes 1-10}`, `emboss {tip, passes, deboss: bool}`,
-`power-engrave`, `heat-pen` (foil), and `punch {diameter_mm}`. Tagged paths sit on an
-engrave layer except `punch`, whose path is the hole circle (shown and, without a punch
-tool, cut): a backend with a punch plunges once per contour at its bounds centre.
+Generator tool parameters (`{"op": ...}`) remain command inputs, not shape fields in v2.
+They map to operation memberships and settings: `score {tip: fine|wide, passes 1-10}`
+maps to Score with tip/passes; `emboss {tip, passes, deboss: bool}` maps to Engrave with
+those settings; `power-engrave` and `heat-pen` map to Engrave; `punch {diameter_mm}` maps
+to Punch with diameter. The native document stores these in `operations` rather than
+per-shape tool tags. This is the generator mapping, not a promise of hardware support.
 
 | Command / tool | Params | Effect |
 | --- | --- | --- |
@@ -132,7 +132,7 @@ tool, cut): a backend with a punch plunges once per contour at its bounds centre
 | `generate.wavy` | `{ids, amplitude_mm, wavelength_mm}` | Each path becomes a sine wave around itself in place; closed contours hold whole periods. |
 | `generate.object-on-path` | `{ids, path_id, perpendicular?, start_angle_deg?, increment_angle_deg?, start_position_mm?, section_length_mm?, count?, step_mm?}` | Copies of the shapes `ids` (as a group, by their bounds centre) along the first contour of `path_id`: rotated to the tangent when `perpendicular` (default true), plus `start_angle_deg` and `increment_angle_deg` per copy; from `start_position_mm` over `section_length_mm` (0 = the whole path); `count` copies (default 50) or one every `step_mm`. The copies are independent shapes. |
 | `generate.replicate` | `{ids, direction, angle_deg?, count?, gap_mm?}` | Advanced Replicate: `count` copies (1–10,000) `on-top` (stacked exactly), `left`, `right`, `above`, `below` or along `angle_deg` (`direction: angle`), each clearing the last by `gap_mm`. |
-| `generate.release` | `{ids}` | Splits each shape into one plain shape per contour and clears tool tags. |
+| `generate.release` | `{ids}` | Splits each shape into one plain shape per contour with its derived cut/engrave style, without specialized tool settings. |
 
 ## Text
 
@@ -232,7 +232,7 @@ means the smaller y.
 | `measure.distance` (Q) | `{from: [x, y], to: [x, y]}` | `{Measure: {distance_mm, dx_mm, dy_mm, angle_degrees}}`, angle from +x towards +y. |
 | `query.dimensions` (Q) | `{ids}` | `{Dimensions: {x, y, width, height}}` of the combined bounds. |
 | `select.all` / `select.none` (Q) | `{}` | Selectable shapes outside template layers / nothing. |
-| `select.by-color` (Q) | `{color, tolerance?}` | Shapes on layers with a colour within `tolerance` of `color`. |
+| `select.by-color` (Q) | `{color, tolerance?}` | Selectable shapes whose resolved operation has a colour within `tolerance` of `color`. |
 | `select.by-operation` (Q) | `{style}` | `cut` or `engrave`, outside template layers. |
 | `select.by-layer` (Q) | `{index}` | |
 | `clipboard.copy` | `{ids}` | Engine clipboard (not saved, not undone); groups wholly inside the copy come along. |
@@ -248,12 +248,11 @@ means the smaller y.
 | `templates.list` (Q) | `{}` | `{Templates: [{id, name, description, category, params}]}` for a new-project wizard: `wizard` types (`blank`, `card`, `emboss`, `gift-tag`, `pixscan`, `print-and-cut`, `sketch`, `stamping`, `stipple`) and `starter`s (`vinyl-sticker`, `heat-transfer-tshirt`, `sticker-sheet`, `greetings-card`, `stencil`, `sketched-message`, `foil-stamp-card`, `foil-stamp-notebook`, `acrylic-light`, `metal-engraved-decor`, `embossed-card`, `embossed-sticker`, `coin-case`, `faux-leather-tray`, `leather-earrings`, `leather-keychain`). |
 | `document.new-from-template` | `{template, params?}` | New document from a template (`crates/doc/src/templates.rs`, our own geometry): page/mat/media, operation layers (score, pen, foil, emboss, stipple and engrave are named `engrave` layers), `mirror` and `registration_marks` on the page setup, and the main pieces grouped. E.g. `card`: 10 × 7 in outline with a dashed score fold on a 12×12 page. `params`: `preset`, `width_mm`, `height_mm`, `fold` (`vertical`/`horizontal`), `hole_mm`; the page grows when the item does not fit. Keeps the kerf width. |
 
-Format: these fields are stored in `.stencilcraft` version 1 under optional keys
-(`board-setup`, `pages`, `guides`, `grid`, `snap`, `groups`, `meta`, and per layer
-`locked`, `template`, `color`), written only when set, so older files load unchanged and a
-plain document saves exactly as before. Group members that no longer exist are dropped on
-save and load; cycles, a member in two groups, bad colours and over-cap values are load
-errors.
+Format: these canvas and metadata fields are stored in the v2 `.stencilcraft` envelope.
+The authoritative field names, defaults, and validation are defined by the shared
+[format](https://github.com/storytold/craft-libs/tree/main/crates/stencilcraft-format) and
+[document](https://github.com/storytold/craft-libs/tree/main/crates/stencilcraft-document)
+crates. Version 1 is not supported.
 
 Not engine commands (filesystem, called by the desktop app directly):
 `stencilcraft_doc::recovery::Recovery` (autosave snapshots: `snapshot`, `list`, `restore`,
@@ -349,10 +348,12 @@ The desktop app's `--control` socket also answers three window methods the headl
 Cut-production commands (`crates/engine/src/production.rs`, algorithms in `crates/layout`)
 cover Cricut Design Space's layer actions and Make screen and Silhouette Studio's Send
 settings, from our own design. Each is an engine command (one undo step) with a dedicated MCP
-tool (the name with `.`/`-` turned into `_`); the `production.*` queries change nothing. Shape
-production data (operation, colours, material, attach group, manual mat, hidden contours,
-Combine/Flatten members, send-preview tool) is saved in the `.stencilcraft` file under each
-shape's `production` key and follows moves, rotations and scaling.
+tool (the name with `.`/`-` turned into `_`); the `production.*` queries change nothing.
+Production operation membership and settings live in the document’s `operations` array.
+Shape-specific data (colours, material, attach group, manual mat, hidden contours,
+Combine/Flatten members and send-preview tool) remains under each shape’s `production`
+key. `shapes.set-production` assigns the selected IDs to a matching operation when
+`operation` is supplied; clearing `operation` removes their operation memberships.
 
 | Command / tool | Params | Effect |
 | --- | --- | --- |

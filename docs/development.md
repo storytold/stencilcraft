@@ -43,13 +43,19 @@ Cargo from the revisions pinned in `Cargo.toml` and `Cargo.lock`.
 
 ## Documents
 
-`.stencilcraft` files are JSON with a `"format": "stencilcraft"` header. Write them with
+`.stencilcraft` files are JSON with a `"stencilcraft": {"name": "stencilcraft", "version": 2}` header.
+Version 2 is the only supported native version; older and newer versions are rejected.
+The shared [format schema](https://github.com/storytold/craft-libs/tree/main/crates/stencilcraft-format)
+and [document model](https://github.com/storytold/craft-libs/tree/main/crates/stencilcraft-document)
+own serialization and validation. See [starter.stencilcraft](../examples/starter.stencilcraft)
+for an example. Shapes are stored once, while layers and production operations reference
+their IDs through `members`; operation kind and tool settings belong to the operation,
+not the shape. Write files with
 the desktop app's Save, `stencilcraft-cli`, or by hand — a hand-written file is a fine test
 input. Malformed files must yield a calm error message ("line 7: unknown layer kind"),
 never a crash; `crates/doc/tests/` feeds junk into the loader and checks it never panics.
 
-A shape may carry an optional `text` object (format version 1; no bump: older files have
-none, and older readers ignore it and cut `path`). Its `path` is always the laid-out
+A shape in v2 may carry an optional `text` object. Its `path` is the laid-out
 outline; `text` holds what it was laid out from, so the text stays editable:
 
 ```json

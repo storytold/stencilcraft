@@ -50,6 +50,7 @@ enum Mark {
 #[derive(Clone, Debug)]
 pub struct MenuItem<T> {
     label: String,
+    translate: bool,
     command: Option<T>,
     children: Option<Vec<MenuEntry<T>>>,
     enabled: bool,
@@ -87,6 +88,7 @@ impl<T> MenuItem<T> {
     pub fn new(label: &str, command: T) -> Self {
         MenuItem {
             label: label.to_owned(),
+            translate: true,
             command: Some(command),
             children: None,
             enabled: true,
@@ -100,6 +102,7 @@ impl<T> MenuItem<T> {
     pub fn submenu(label: &str, children: Vec<MenuEntry<T>>) -> Self {
         MenuItem {
             label: label.to_owned(),
+            translate: true,
             command: None,
             children: Some(children),
             enabled: true,
@@ -107,6 +110,14 @@ impl<T> MenuItem<T> {
             shortcut: None,
             mark: None,
         }
+    }
+
+    /// Marks this item's label as literal user data (such as a filename or layer name) that
+    /// should not be translated.
+    #[must_use]
+    pub fn literal(mut self) -> Self {
+        self.translate = false;
+        self
     }
 
     #[must_use]
@@ -150,7 +161,12 @@ impl<T> MenuItem<T> {
     /// literal ampersand (`craft_keymap::mnemonic::marked`), so every `&` of the app's words is
     /// doubled ("Print & Cut" would show as "Print  Cut").
     pub fn shown_label(&self) -> String {
-        crate::i18n::t(&self.label).replace('&', "&&")
+        let label = if self.translate {
+            std::borrow::Cow::Owned(crate::i18n::t(&self.label))
+        } else {
+            std::borrow::Cow::Borrowed(self.label.as_str())
+        };
+        label.replace('&', "&&")
     }
 
     #[cfg(test)]
@@ -287,7 +303,7 @@ fn file(app: &StencilApp) -> Vec<MenuEntry<A>> {
                     .file_name()
                     .and_then(std::ffi::OsStr::to_str)
                     .unwrap_or(path);
-                item(name, A::OpenRecent(i)).into()
+                item(name, A::OpenRecent(i)).literal().into()
             })
             .collect()
     };
@@ -460,7 +476,12 @@ fn object(app: &StencilApp) -> Vec<MenuEntry<A>> {
                         .layers
                         .iter()
                         .enumerate()
-                        .map(|(i, layer)| when(&layer.name, A::SendToLayer(i), any))
+                        .map(|(i, layer)| {
+                            item(&layer.name, A::SendToLayer(i))
+                                .enabled(any)
+                                .literal()
+                                .into()
+                        })
                         .collect(),
                 ),
             ],
@@ -1345,5 +1366,50 @@ mod tests {
                 "{wired} is still a placeholder"
             );
         }
+    }
+
+    #[test]
+    fn literal_document_and_layer_names_bypass_translation() {
+        let mut app = StencilApp::new(None);
+        app.recent_files = vec!["/tmp/Cut".to_owned(), "/tmp/Print & Cut".to_owned()];
+        app.run_command(stencilcraft_engine::Command::LayerAdd {
+            name: "Cut".to_owned(),
+            operation: None,
+        });
+
+        let previous = crate::i18n::current();
+        let catalog = crate::i18n::shared();
+        if let Some(entry) = crate::i18n::languages().iter().find(|entry| {
+            entry.lang != craft_i18n::Lang::EN && catalog.t(entry.lang, "Cut") != "Cut"
+        }) {
+            crate::i18n::set_current(entry.lang);
+        }
+
+        let menus = build(&app);
+        let mut items: Vec<&MenuItem<A>> = Vec::new();
+        for menu in &menus {
+            all_items(menu.children().unwrap_or_default(), &mut items);
+        }
+
+        let recent_cut = items
+            .iter()
+            .find(|item| matches!(item.command(), Some(A::OpenRecent(0))))
+            .expect("first recent document menu item");
+        assert_eq!(recent_cut.shown_label(), "Cut");
+
+        let recent_amp = items
+            .iter()
+            .find(|item| matches!(item.command(), Some(A::OpenRecent(1))))
+            .expect("second recent document menu item");
+        assert_eq!(recent_amp.shown_label(), "Print && Cut");
+
+        let send_to_cut_layer = items
+            .iter()
+            .rev()
+            .find(|item| matches!(item.command(), Some(A::SendToLayer(_)) if item.label() == "Cut"))
+            .expect("Send to Layer item for layer named Cut");
+        assert_eq!(send_to_cut_layer.shown_label(), "Cut");
+
+        crate::i18n::set_current(previous);
     }
 }

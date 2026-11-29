@@ -18,11 +18,11 @@ serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 log = "0.4"
 # Raster import/trace; every decoder here is pure Rust (MIT/Apache) and builds for wasm.
-tiny-skia = { version = "0.11", default-features = false, features = ["std"] }
+tiny-skia = { version = "0.12", default-features = false, features = ["std"] }
 # ui
 egui = "0.37"
 eframe = { version = "0.37", features = ["persistence"] }
-rfd = "0.17"
+rfd = "0.18"
 # Every craft-libs crate comes from the operations-first fork (current main + v2 model).
 craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "fdef1e0e7df4129ba35f442f0a3889350c56e1e4" }
 craft-behavior = { git = "https://github.com/storytold/craft-libs", rev = "fdef1e0e7df4129ba35f442f0a3889350c56e1e4" }

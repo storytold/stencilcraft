@@ -150,7 +150,7 @@ impl<T> MenuItem<T> {
     /// literal ampersand (`craft_keymap::mnemonic::marked`), so every `&` of the app's words is
     /// doubled ("Print & Cut" would show as "Print  Cut").
     pub fn shown_label(&self) -> String {
-        self.label.replace('&', "&&")
+        crate::i18n::t(&self.label).replace('&', "&&")
     }
 
     #[cfg(test)]
@@ -212,7 +212,8 @@ fn show_rows<T: Copy>(ui: &mut egui::Ui, entries: &[MenuEntry<T>]) -> Option<T> 
             None => {}
         }
         if let Some(tip) = &item.tooltip {
-            row = row.tooltip(TooltipSpec::new(tip.clone()).disabled_text(tip.clone()));
+            let tip = crate::i18n::t(tip);
+            row = row.tooltip(TooltipSpec::new(tip.clone()).disabled_text(tip));
         }
         if row.show(ui).ran {
             picked = item.command;

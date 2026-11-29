@@ -68,6 +68,7 @@ mod freehand;
 mod glyph_source;
 mod graphic_styles;
 mod home;
+mod i18n;
 mod launch_profile;
 mod measure_tool;
 mod nightly_session;
@@ -202,6 +203,13 @@ pub struct UserPrefs {
     pub recent_new: Vec<new_doc::RecentDoc>,
     /// File › New: presets the person saved (Save as Preset).
     pub saved_new: Vec<new_doc::RecentDoc>,
+    /// UI language preference (`"auto"` matches the system locale; otherwise a BCP 47 tag).
+    #[serde(default = "default_language")]
+    pub language: String,
+}
+
+fn default_language() -> String {
+    i18n::SYSTEM.to_string()
 }
 
 impl Default for UserPrefs {
@@ -256,6 +264,7 @@ impl Default for UserPrefs {
             recent_files: Vec::new(),
             recent_new: Vec::new(),
             saved_new: Vec::new(),
+            language: default_language(),
         }
     }
 }
@@ -766,7 +775,7 @@ impl ActiveTool {
 
 fn build_tool_slots() -> Vec<ToolSlot<ActiveTool>> {
     // Each tool's rail icon is its `ActiveTool::icon`, as before.
-    let tool = |t: ActiveTool, label: &str| RailTool::new(t, t.icon(), label);
+    let tool = |t: ActiveTool, label: &str| RailTool::new(t, t.icon(), i18n::t(label));
     vec![
         ToolSlot::new(
             0,
@@ -1375,11 +1384,13 @@ struct WorkspaceContent<'a> {
 /// What the dock reads of each panel: its tab label, the canvas as the document group, and
 /// every body the app's own egui code.
 #[derive(Clone, Copy, Debug, Default, PartialEq, craft_ui::contract::PlainData)]
-struct WorkspaceSpecs;
+struct WorkspaceSpecs {
+    lang_index: u32,
+}
 
 impl PanelSpecs<WorkspacePanel> for WorkspaceSpecs {
     fn spec(&self, panel: &WorkspacePanel) -> PanelSpec {
-        let spec = PanelSpec::new(panel_label(*panel)).host_body();
+        let spec = PanelSpec::new(i18n::t(panel_label(*panel))).host_body();
         if *panel == WorkspacePanel::Canvas {
             spec.canvas().window_kind(WindowKind::Document)
         } else {
@@ -1665,6 +1676,7 @@ pub struct StencilApp {
     pub ruler_origin: stencilcraft_geom::Point,
     pub locale_numbers: LocaleNumbers,
     pub prefs: UserPrefs,
+    pub installed_lang: Option<craft_i18n::Lang>,
     #[cfg(not(target_arch = "wasm32"))]
     pub settings_store: Option<SettingsStore<UserPrefs>>,
     /// Port requested with `--control`; the socket starts once eframe hands us the
@@ -1879,7 +1891,7 @@ impl StencilApp {
         let saved_document = engine.doc.clone();
         Self {
             workspace: default_workspace(),
-            panel_specs: Tracked::new(WorkspaceSpecs),
+            panel_specs: Tracked::new(WorkspaceSpecs::default()),
             engine,
             view: stencilcraft_ui_egui::View::default(),
             pending_view_command: None,
@@ -1978,6 +1990,7 @@ impl StencilApp {
             ruler_origin: stencilcraft_geom::Point::ZERO,
             locale_numbers: LocaleNumbers::from_tag("en-US"),
             prefs,
+            installed_lang: None,
             #[cfg(not(target_arch = "wasm32"))]
             settings_store: None,
             control_port: None,
@@ -2108,7 +2121,23 @@ impl StencilApp {
         } else {
             stencilcraft_ui_egui::ColorTheme::Light
         };
+        self.sync_language(&cc.egui_ctx);
         self
+    }
+
+    /// Synchronizes thread-local UI language, dock tab specs, and language fonts from `prefs.language`.
+    pub fn sync_language(&mut self, ctx: &egui::Context) {
+        let lang = i18n::resolve(&self.prefs.language);
+        i18n::set_current(lang);
+        if self.installed_lang != Some(lang) {
+            let lang_index = i18n::languages()
+                .iter()
+                .position(|entry| entry.lang == lang)
+                .unwrap_or(0) as u32;
+            self.panel_specs = Tracked::new(WorkspaceSpecs { lang_index });
+            framework::install_fonts(ctx, lang);
+            self.installed_lang = Some(lang);
+        }
     }
 
     pub fn save_prefs(&mut self) {
@@ -4743,7 +4772,7 @@ impl StencilApp {
                         Title::new(title_text),
                         |ui, _| {
                             if IconButton::new(IconId::new("home"))
-                                .label("Home")
+                                .label(i18n::t("Home"))
                                 .show(ui)
                                 .clicked()
                             {
@@ -4753,7 +4782,7 @@ impl StencilApp {
                         },
                         |ui, _| {
                             if IconButton::new(theme_icon.clone())
-                                .label("Switch Theme")
+                                .label(i18n::t("Switch Theme"))
                                 .show(ui)
                                 .clicked()
                             {
@@ -4761,7 +4790,7 @@ impl StencilApp {
                             }
                             Divider::vertical().show(ui);
                             if IconButton::new(IconId::new("undo"))
-                                .label("Undo")
+                                .label(i18n::t("Undo"))
                                 .enabled(can_undo)
                                 .show(ui)
                                 .clicked()
@@ -4769,7 +4798,7 @@ impl StencilApp {
                                 undo_clicked = true;
                             }
                             if IconButton::new(IconId::new("redo"))
-                                .label("Redo")
+                                .label(i18n::t("Redo"))
                                 .enabled(can_redo)
                                 .show(ui)
                                 .clicked()
@@ -6563,6 +6592,14 @@ impl StencilApp {
                 ui.set_width(ui.available_width());
                 self.tab_strip(ui);
             });
+        // Keep the workspace rulers, cutting mat, and vector canvas coordinates LTR in RTL UI.
+        ui.scope(|ui| {
+            ui.style_mut().right_to_left = false;
+            self.canvas_workspace(ui);
+        });
+    }
+
+    fn canvas_workspace(&mut self, ui: &mut egui::Ui) {
         use craft_behavior::geometry::quad::{BoxAllow, BoxPart, BoxRules, BoxState, ScaleRule};
         use craft_draw::ui::pen::PenEvent;
         use craft_ui::canvas::{
@@ -7887,29 +7924,29 @@ impl StencilApp {
             .show_separator_line(false)
             .show(parent, |ui| {
                 // The old bar's leading and trailing cells, in reading order in the bar's body.
-                let _ = Bar::new("Status", BarKind::Status)
+                let _ = Bar::new(i18n::t("Status"), BarKind::Status)
                     .id_salt("stencilcraft-status")
                     .show(ui, |ui, _| {
-                        if Button::new("Fit")
+                        if Button::new(i18n::t("Fit"))
                             .id_salt("status-fit")
                             .size(ControlSize::Sm)
-                            .tooltip("Fit the mat and board (F)")
+                            .tooltip(i18n::t("Fit the mat and board (F)"))
                             .show(ui)
                             .clicked()
                         {
                             self.pending_view_command = Some(CanvasViewCommand::Fit);
                         }
-                        if Button::new("Center")
+                        if Button::new(i18n::t("Center"))
                             .id_salt("status-center")
                             .size(ControlSize::Sm)
-                            .tooltip("Center the mat and board (C)")
+                            .tooltip(i18n::t("Center the mat and board (C)"))
                             .show(ui)
                             .clicked()
                         {
                             self.pending_view_command = Some(CanvasViewCommand::Center);
                         }
                         if IconButton::new(IconId::new("minus"))
-                            .label("Zoom out")
+                            .label(i18n::t("Zoom out"))
                             .id_salt("status-zoom-out")
                             .show(ui)
                             .clicked()
@@ -7918,7 +7955,7 @@ impl StencilApp {
                         }
                         let mut shown_zoom = zoom_value;
                         let edit = Slider::new(Bind::bound(&mut shown_zoom), 5.0..=40000.0)
-                            .label("Zoom")
+                            .label(i18n::t("Zoom"))
                             .id_salt("canvas-zoom")
                             .scale(SliderScale::Log)
                             .step(1.0)
@@ -7929,7 +7966,7 @@ impl StencilApp {
                         }
                         let _ = Text::new(format!("{zoom_value:.0}%")).show(ui);
                         if IconButton::new(IconId::new("plus"))
-                            .label("Zoom in")
+                            .label(i18n::t("Zoom in"))
                             .id_salt("status-zoom-in")
                             .show(ui)
                             .clicked()
@@ -7940,9 +7977,12 @@ impl StencilApp {
                         let _ = Text::new(info.clone()).shade(Shade::Muted).show(ui);
                         let _ = StatusMessage::new(status_msg.clone()).show(ui);
                         Divider::vertical().show(ui);
-                        let _ = Text::new(format!("Tool: {}", self.active_tool.label()))
-                            .tooltip("Space+drag or middle-drag to pan · wheel to zoom")
-                            .show(ui);
+                        let _ = Text::new(i18n::fill(
+                            "Tool: {tool}",
+                            &[("tool", &i18n::t(self.active_tool.label()))],
+                        ))
+                        .tooltip(i18n::t("Space+drag or middle-drag to pan · wheel to zoom"))
+                        .show(ui);
                     });
             });
     }
@@ -8170,6 +8210,7 @@ impl eframe::App for StencilApp {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, _raw_input: &mut egui::RawInput) {
+        self.sync_language(ctx);
         framework::before_input(ctx, self.theme);
     }
 
@@ -8185,6 +8226,7 @@ impl eframe::App for StencilApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         framework::before_ui(ui.ctx(), frame);
+        self.sync_language(ui.ctx());
         // egui's own visuals follow the app's theme too: panels and widgets that use egui's
         // defaults (the tool rail, the dock's background) stayed dark in light mode.
         let egui_theme = match self.theme {
@@ -8210,7 +8252,7 @@ impl eframe::App for StencilApp {
             ui,
             "stencilcraft-tool-rail",
             usize::from(self.prefs.rail_columns),
-            "Toggle tool rail columns",
+            &i18n::t("Toggle tool rail columns"),
             &slots,
             &self.active_tool,
             &mut self.rail_last_used,
@@ -11796,5 +11838,36 @@ mod tests {
         assert!(app.engine.can_undo());
         let _ = app.engine.undo();
         assert_eq!(app.engine.doc.shape_count(), initial_count);
+    }
+
+    #[test]
+    fn user_prefs_deserializes_without_language() {
+        let prefs: UserPrefs = serde_json::from_str("{}").expect("empty JSON deserializes");
+        assert_eq!(prefs.language, crate::i18n::SYSTEM);
+        let partial: UserPrefs =
+            serde_json::from_str(r#"{"dark_theme": false}"#).expect("partial JSON deserializes");
+        assert!(!partial.dark_theme);
+        assert_eq!(partial.language, crate::i18n::SYSTEM);
+    }
+
+    #[test]
+    fn headless_before_input_tracks_rtl_direction_and_installs_fonts() {
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx).unwrap();
+
+        crate::i18n::set_current(craft_i18n::Lang::EN);
+        crate::framework::before_input(&ctx, stencilcraft_ui_egui::ColorTheme::Dark);
+        assert!(!ctx.global_style().right_to_left);
+
+        if let Some(he) = crate::i18n::shared().from_code("he") {
+            crate::i18n::set_current(he);
+            crate::framework::install_fonts(&ctx, he);
+            crate::framework::before_input(&ctx, stencilcraft_ui_egui::ColorTheme::Dark);
+            assert!(ctx.global_style().right_to_left);
+
+            crate::i18n::set_current(craft_i18n::Lang::EN);
+            crate::framework::before_input(&ctx, stencilcraft_ui_egui::ColorTheme::Dark);
+            assert!(!ctx.global_style().right_to_left);
+        }
     }
 }

@@ -207,11 +207,12 @@ fn slot_button<T: Clone + PartialEq>(
         button = button.description(key.clone());
     }
     if several {
+        let hold_tip = crate::i18n::fill(
+            "{tool} — right-click or hold for more tools",
+            &[("tool", &shown.tooltip())],
+        );
         button = button
-            .tooltip(format!(
-                "{} — right-click or hold for more tools",
-                shown.tooltip()
-            ))
+            .tooltip(hold_tip)
             .popup(PopupKind::Menu)
             .popup_mark(PopupMark::ToolGroup);
     }

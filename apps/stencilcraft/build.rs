@@ -89,6 +89,8 @@ fn main() {
     // One compile-time identity for `--version`, About and the session record.
     println!("cargo:rustc-env=STENCILCRAFT_BUILT_VERSION={built_version}");
 
+    emit_i18n_catalogs();
+
     println!("cargo:rerun-if-changed=../../assets/app-icon/stencilcraft.ico");
     println!("cargo:rerun-if-changed=../../assets/app-icon/stencilcraft-nightly.ico");
     println!("cargo:rerun-if-env-changed=STENCILCRAFT_REQUIRE_WINRES");
@@ -129,5 +131,144 @@ fn main() {
             die(&format!("embedding Windows resources failed: {e}"));
         }
         println!("cargo:warning=stencilcraft.exe built without icon/version resources: {e}");
+    }
+}
+
+/// Generates `$OUT_DIR/craft_i18n.rs` from `CRAFT_I18N_DIR/locales/*/stencilcraft.tsv` (and
+/// optional `common.tsv`) when `CRAFT_I18N_DIR` is set. Without `CRAFT_I18N_DIR` (and without
+/// `CRAFT_I18N_REQUIRED=1`), emits an empty `&[]` slice so default builds remain English-only.
+fn emit_i18n_catalogs() {
+    use std::collections::BTreeMap;
+    use std::fmt::Write as _;
+    use std::path::PathBuf;
+
+    println!("cargo:rerun-if-env-changed=CRAFT_I18N_DIR");
+    println!("cargo:rerun-if-env-changed=CRAFT_I18N_REQUIRED");
+
+    let required = std::env::var("CRAFT_I18N_REQUIRED").as_deref() == Ok("1");
+    let out_dir = PathBuf::from(
+        std::env::var_os("OUT_DIR").unwrap_or_else(|| die("OUT_DIR is not set for build.rs")),
+    );
+    let out_file = out_dir.join("craft_i18n.rs");
+
+    let dir = match std::env::var("CRAFT_I18N_DIR") {
+        Ok(value) if !value.trim().is_empty() => Some(PathBuf::from(value)),
+        Ok(_) => None,
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(_)) => {
+            die("CRAFT_I18N_DIR must be valid UTF-8");
+        }
+    };
+
+    let Some(dir) = dir else {
+        if required {
+            die("CRAFT_I18N_REQUIRED=1 requires CRAFT_I18N_DIR to be set");
+        }
+        write_if_changed(
+            &out_file,
+            "pub static CRAFT_I18N: &craft_i18n::Embedded = &[];\n",
+        );
+        return;
+    };
+
+    let locales_dir = if dir.join("locales").is_dir() {
+        dir.join("locales")
+    } else {
+        dir
+    };
+    if !locales_dir.is_dir() {
+        if required {
+            die(&format!(
+                "CRAFT_I18N_DIR locales directory not found: {}",
+                locales_dir.display()
+            ));
+        }
+        println!(
+            "cargo:warning=CRAFT_I18N_DIR locales directory not found ({}); building English-only",
+            locales_dir.display()
+        );
+        write_if_changed(
+            &out_file,
+            "pub static CRAFT_I18N: &craft_i18n::Embedded = &[];\n",
+        );
+        return;
+    }
+
+    println!("cargo:rerun-if-changed={}", locales_dir.display());
+    let mut entries: BTreeMap<String, (Option<PathBuf>, Option<PathBuf>)> = BTreeMap::new();
+    let read_dir = std::fs::read_dir(&locales_dir)
+        .unwrap_or_else(|e| die(&format!("failed to read {}: {e}", locales_dir.display())));
+    for entry in read_dir {
+        let Ok(entry) = entry else { continue };
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(code) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let common = path.join("common.tsv");
+        let app = path.join("stencilcraft.tsv");
+        let has_common = common.is_file();
+        let has_app = app.is_file();
+        if !has_common && !has_app {
+            continue;
+        }
+        if has_common {
+            println!("cargo:rerun-if-changed={}", common.display());
+        }
+        if has_app {
+            println!("cargo:rerun-if-changed={}", app.display());
+        }
+        entries.insert(
+            code.to_string(),
+            (has_common.then_some(common), has_app.then_some(app)),
+        );
+    }
+
+    if required && entries.values().all(|(_, app)| app.is_none()) {
+        die(&format!(
+            "CRAFT_I18N_REQUIRED=1 but no stencilcraft.tsv catalogs found under {}",
+            locales_dir.display()
+        ));
+    }
+
+    let mut code = String::from("pub static CRAFT_I18N: &craft_i18n::Embedded = &[\n");
+    for (locale, (common, app)) in entries {
+        let common_expr = match common {
+            Some(ref path) => format!("include_str!({})", rust_str_lit(path)),
+            None => "\"\"".to_string(),
+        };
+        let app_expr = match app {
+            Some(ref path) => format!("include_str!({})", rust_str_lit(path)),
+            None => "\"\"".to_string(),
+        };
+        let _ = writeln!(
+            code,
+            "    ({}, {}, {}),",
+            rust_str_lit_str(&locale),
+            common_expr,
+            app_expr
+        );
+    }
+    code.push_str("];\n");
+    write_if_changed(&out_file, &code);
+}
+
+fn rust_str_lit(path: &std::path::Path) -> String {
+    let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    format!("{:?}", abs.to_string_lossy().as_ref())
+}
+
+fn rust_str_lit_str(s: &str) -> String {
+    format!("{s:?}")
+}
+
+fn write_if_changed(path: &std::path::Path, content: &str) {
+    if std::fs::read_to_string(path).ok().as_deref() == Some(content) {
+        return;
+    }
+    if let Err(e) = std::fs::write(path, content) {
+        die(&format!("failed to write {}: {e}", path.display()));
     }
 }

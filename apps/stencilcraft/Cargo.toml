@@ -19,6 +19,7 @@ craft-theme = { workspace = true }
 craft-ui = { workspace = true, features = ["app"] }
 craft-behavior = { workspace = true }
 craft-host = { workspace = true }
+craft-i18n = { workspace = true }
 craft-font-manager = { workspace = true, features = ["ui"] }
 # Type › Spelling…: the Check Spelling dialog and the bundled English word list.
 craft-text = { workspace = true, features = ["ui"] }
@@ -58,8 +59,6 @@ winsafe = { version = "0.0.29", default-features = false, features = ["kernel"] 
 [dev-dependencies]
 # A font built in code for the font-file test (no font file in this repository).
 vectorcraft-text = { workspace = true, features = ["test-fonts"] }
-# The menu-label test reads labels with the pin's own mnemonic reader, which takes a Folder.
-craft-i18n = { workspace = true }
 
 [features]
 default = ["usb", "bluetooth"]

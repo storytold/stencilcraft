@@ -5,6 +5,7 @@ use craft_ui::buttons::Button;
 use craft_ui::choice::{Checkbox, Segmented};
 use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
 use craft_ui::display::{Divider, Text};
+use craft_ui::pickers::Select;
 use craft_ui::sections::Panel;
 use craft_ui::text::TextField;
 use eframe::egui;
@@ -141,23 +142,45 @@ impl StencilApp {
         let mut prefs = self.prefs.clone();
         let mut theme = self.theme;
         let theme_entries = [
-            Entry::new(ColorTheme::Dark, "Dark"),
-            Entry::new(ColorTheme::Light, "Light"),
+            Entry::new(ColorTheme::Dark, crate::i18n::t("Dark")),
+            Entry::new(ColorTheme::Light, crate::i18n::t("Light")),
         ];
+        let mut language_entries = vec![Entry::new(
+            crate::i18n::SYSTEM.to_string(),
+            crate::i18n::t("Auto (Match System)"),
+        )];
+        for lang in crate::i18n::languages() {
+            language_entries.push(Entry::new(lang.code.to_string(), lang.name));
+        }
         let unit_entries: Vec<Entry<stencilcraft_ui_egui::LengthUnit>> =
             stencilcraft_ui_egui::LengthUnit::ALL
                 .into_iter()
                 .map(|u| Entry::new(u, u.symbol()))
                 .collect();
-        let _ = Panel::new("Preferences")
+        let _ = Panel::new(crate::i18n::t("Preferences"))
             .id_salt("stencilcraft-preferences-panel")
             .show(ui, |ui, _| {
-                let _ = Text::new("Appearance").role(TypeRole::Label).show(ui);
-                let _ = Segmented::new("Theme", Bind::bound(&mut theme), &theme_entries)
-                    .id_salt("pref-theme")
+                let _ = Text::new(crate::i18n::t("Appearance"))
+                    .role(TypeRole::Label)
                     .show(ui);
+                let _ = Segmented::new(
+                    crate::i18n::t("Theme"),
+                    Bind::bound(&mut theme),
+                    &theme_entries,
+                )
+                .id_salt("pref-theme")
+                .show(ui);
+                let _ = Select::new(
+                    crate::i18n::t("Language"),
+                    Bind::bound(&mut prefs.language),
+                    &language_entries,
+                )
+                .id_salt("pref-language")
+                .show(ui);
                 Divider::horizontal().show(ui);
-                let _ = Text::new("Canvas").role(TypeRole::Label).show(ui);
+                let _ = Text::new(crate::i18n::t("Canvas"))
+                    .role(TypeRole::Label)
+                    .show(ui);
                 for (label, value) in [
                     ("Show rulers", &mut prefs.show_rulers),
                     ("Show grid", &mut prefs.show_grid),
@@ -169,24 +192,32 @@ impl StencilApp {
                     ("Mat preview", &mut prefs.mat_preview),
                     ("Outline view", &mut prefs.outline_view),
                 ] {
-                    let _ = Checkbox::new(Bind::bound(value)).label(label).show(ui);
+                    let _ = Checkbox::new(Bind::bound(value))
+                        .label(crate::i18n::t(label))
+                        .show(ui);
                 }
                 Divider::horizontal().show(ui);
-                let _ = Text::new("Units").role(TypeRole::Label).show(ui);
-                let _ = Segmented::new("Units", Bind::bound(&mut prefs.length_unit), &unit_entries)
-                    .id_salt("pref-units")
+                let _ = Text::new(crate::i18n::t("Units"))
+                    .role(TypeRole::Label)
                     .show(ui);
+                let _ = Segmented::new(
+                    crate::i18n::t("Units"),
+                    Bind::bound(&mut prefs.length_unit),
+                    &unit_entries,
+                )
+                .id_salt("pref-units")
+                .show(ui);
                 Divider::horizontal().show(ui);
-                let _ = Text::new("Defaults: new shapes")
+                let _ = Text::new(crate::i18n::t("Defaults: new shapes"))
                     .role(TypeRole::Label)
                     .show(ui);
                 let mut solid = prefs.default_fill.is_some();
                 let _ = Segmented::new(
-                    "Default fill style",
+                    crate::i18n::t("Default fill style"),
                     Bind::bound(&mut solid),
                     &[
-                        Entry::new(false, "Outline only"),
-                        Entry::new(true, "Solid fill"),
+                        Entry::new(false, crate::i18n::t("Outline only")),
+                        Entry::new(true, crate::i18n::t("Solid fill")),
                     ],
                 )
                 .id_salt("pref-default-fill")
@@ -195,44 +226,46 @@ impl StencilApp {
                     prefs.default_fill = solid.then(|| "#000000".to_string());
                 }
                 if solid {
-                    hint(ui, "Fill");
+                    hint(ui, &crate::i18n::t("Fill"));
                     swatch_row(ui, "pref-fill", &mut prefs.default_fill, false);
                 }
-                hint(ui, "Line");
+                hint(ui, &crate::i18n::t("Line"));
                 swatch_row(ui, "pref-line", &mut prefs.default_line, true);
                 let _ = Checkbox::new(Bind::bound(&mut prefs.cut_to_page_edge))
-                    .label("Cut to edge of page")
+                    .label(crate::i18n::t("Cut to edge of page"))
                     .show(ui);
-                hint(ui, "Panel mode");
+                hint(ui, &crate::i18n::t("Panel mode"));
                 let _ = Segmented::new(
-                    "Panel mode",
+                    crate::i18n::t("Panel mode"),
                     Bind::bound(&mut prefs.panel_mode),
                     &[
-                        Entry::new(crate::PanelMode::Flexible, "Flexible"),
-                        Entry::new(crate::PanelMode::Single, "Single"),
-                        Entry::new(crate::PanelMode::Multiple, "Multiple"),
+                        Entry::new(crate::PanelMode::Flexible, crate::i18n::t("Flexible")),
+                        Entry::new(crate::PanelMode::Single, crate::i18n::t("Single")),
+                        Entry::new(crate::PanelMode::Multiple, crate::i18n::t("Multiple")),
                     ],
                 )
                 .id_salt("pref-panel-mode")
                 .show(ui);
                 Divider::horizontal().show(ui);
-                let _ = Text::new("Print").role(TypeRole::Label).show(ui);
-                let _ = Checkbox::new(Bind::bound(&mut prefs.show_print_preview))
-                    .label("Show print preview")
+                let _ = Text::new(crate::i18n::t("Print"))
+                    .role(TypeRole::Label)
                     .show(ui);
-                hint(ui, "Print resolution");
+                let _ = Checkbox::new(Bind::bound(&mut prefs.show_print_preview))
+                    .label(crate::i18n::t("Show print preview"))
+                    .show(ui);
+                hint(ui, &crate::i18n::t("Print resolution"));
                 let mut preset = [300.0, 600.0, 1200.0]
                     .into_iter()
                     .find(|d| (prefs.print_dpi - d).abs() < 1e-9)
                     .map_or(0, |d| d as u32);
                 let _ = Segmented::new(
-                    "Print resolution",
+                    crate::i18n::t("Print resolution"),
                     Bind::bound(&mut preset),
                     &[
-                        Entry::new(300, "300 dpi"),
-                        Entry::new(600, "600 dpi"),
-                        Entry::new(1200, "1200 dpi"),
-                        Entry::new(0, "Custom"),
+                        Entry::new(300, crate::i18n::t("300 dpi")),
+                        Entry::new(600, crate::i18n::t("600 dpi")),
+                        Entry::new(1200, crate::i18n::t("1200 dpi")),
+                        Entry::new(0, crate::i18n::t("Custom")),
                     ],
                 )
                 .id_salt("pref-print-dpi")
@@ -243,7 +276,7 @@ impl StencilApp {
                     crate::panels::number(
                         ui,
                         "pref-print-dpi-custom",
-                        "Custom print resolution",
+                        &crate::i18n::t("Custom print resolution"),
                         &mut prefs.print_dpi,
                         72.0..=2400.0,
                         "{n} dpi",
@@ -251,23 +284,28 @@ impl StencilApp {
                     );
                 }
                 Divider::horizontal().show(ui);
-                let _ = Text::new("Import").role(TypeRole::Label).show(ui);
-                hint(ui, "DXF files open:");
+                let _ = Text::new(crate::i18n::t("Import"))
+                    .role(TypeRole::Label)
+                    .show(ui);
+                hint(ui, &crate::i18n::t("DXF files open:"));
                 let _ = Segmented::new(
-                    "DXF: Open",
+                    crate::i18n::t("DXF: Open"),
                     Bind::bound(&mut prefs.dxf_fit_to_page),
-                    &[Entry::new(true, "Fit to Page"), Entry::new(false, "As-is")],
+                    &[
+                        Entry::new(true, crate::i18n::t("Fit to Page")),
+                        Entry::new(false, crate::i18n::t("As-is")),
+                    ],
                 )
                 .id_salt("pref-dxf-open")
                 .show(ui);
                 let _ = Checkbox::new(Bind::bound(&mut prefs.import_join_lines))
-                    .label("Join lines into polylines")
+                    .label(crate::i18n::t("Join lines into polylines"))
                     .show(ui);
                 let _ = Checkbox::new(Bind::bound(&mut prefs.png_autotrace))
-                    .label("PNG: Autotrace (cut round transparency)")
+                    .label(crate::i18n::t("PNG: Autotrace (cut round transparency)"))
                     .show(ui);
                 Divider::horizontal().show(ui);
-                let _ = Text::new("Tools: action after tool use")
+                let _ = Text::new(crate::i18n::t("Tools: action after tool use"))
                     .role(TypeRole::Label)
                     .show(ui);
                 for (label, id, value, keep) in [
@@ -302,33 +340,42 @@ impl StencilApp {
                         "Continue zooming",
                     ),
                 ] {
-                    hint(ui, label);
+                    let t_label = crate::i18n::t(label);
+                    hint(ui, &t_label);
                     let _ = Segmented::new(
-                        label,
+                        t_label,
                         Bind::bound(value),
-                        &[Entry::new(false, keep), Entry::new(true, "Choose Select")],
+                        &[
+                            Entry::new(false, crate::i18n::t(keep)),
+                            Entry::new(true, crate::i18n::t("Choose Select")),
+                        ],
                     )
                     .id_salt(id)
                     .show(ui);
                 }
-                hint(ui, "When drag selecting");
+                hint(ui, &crate::i18n::t("When drag selecting"));
                 let _ = Segmented::new(
-                    "When drag selecting",
+                    crate::i18n::t("When drag selecting"),
                     Bind::bound(&mut prefs.drag_select_inside),
                     &[
-                        Entry::new(false, "Shapes touching the box"),
-                        Entry::new(true, "Shapes fully inside"),
+                        Entry::new(false, crate::i18n::t("Shapes touching the box")),
+                        Entry::new(true, crate::i18n::t("Shapes fully inside")),
                     ],
                 )
                 .id_salt("pref-drag-select")
                 .show(ui);
                 Divider::horizontal().show(ui);
-                let _ = Text::new("Sending").role(TypeRole::Label).show(ui);
+                let _ = Text::new(crate::i18n::t("Sending"))
+                    .role(TypeRole::Label)
+                    .show(ui);
                 let mut auto = prefs.packet_bytes.is_none();
                 let _ = Segmented::new(
-                    "Packet size",
+                    crate::i18n::t("Packet size"),
                     Bind::bound(&mut auto),
-                    &[Entry::new(true, "Auto (1000)"), Entry::new(false, "Custom")],
+                    &[
+                        Entry::new(true, crate::i18n::t("Auto (1000)")),
+                        Entry::new(false, crate::i18n::t("Custom")),
+                    ],
                 )
                 .id_salt("pref-packet-size")
                 .show(ui);
@@ -342,7 +389,7 @@ impl StencilApp {
                     crate::panels::number(
                         ui,
                         "pref-packet-bytes",
-                        "Packet size",
+                        &crate::i18n::t("Packet size"),
                         &mut bytes,
                         64.0..=65_536.0,
                         "{n} bytes",
@@ -352,17 +399,23 @@ impl StencilApp {
                 }
                 hint(
                     ui,
-                    "Bytes sent to the cutter per write; lower it if a machine stops mid-job.",
+                    &crate::i18n::t(
+                        "Bytes sent to the cutter per write; lower it if a machine stops mid-job.",
+                    ),
                 );
                 Divider::horizontal().show(ui);
-                let _ = Text::new("Maintenance").role(TypeRole::Label).show(ui);
-                if button(ui, "Restore Factory Defaults…", true) {
+                let _ = Text::new(crate::i18n::t("Maintenance"))
+                    .role(TypeRole::Label)
+                    .show(ui);
+                if button(ui, &crate::i18n::t("Restore Factory Defaults…"), true) {
                     restore = true;
                 }
                 hint(
                     ui,
-                    "Designs are always stored in millimetres; Units sets what you read and type. \
+                    &crate::i18n::t(
+                        "Designs are always stored in millimetres; Units sets what you read and type. \
                  Designs are snapshotted every 30 s while unsaved.",
+                    ),
                 );
             });
         if theme != self.theme {

@@ -2,16 +2,17 @@
 //! (docs/craft-framework.md section 2.2 of craft-libs), and the reads of the keys the runtime
 //! routes to the window instead of to egui.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use eframe::egui;
 
 use craft_host::target::{Backend, ShellInfo};
 use craft_host::{AppInfo, Host};
+use craft_i18n::Lang;
 use craft_keymap::{Chord, Key, Mods};
 use craft_ui::fonts::{I18nScripts, UiFonts};
 use craft_ui::runtime::InstallSpec;
-use craft_ui::runtime::env::SystemReader;
+use craft_ui::runtime::env::{Direction, SystemReader};
 use craft_ui::runtime::focus::{EditSet, KeyUse};
 use craft_ui::runtime::frame::FrameInput;
 use craft_ui::runtime::keys::{Intent, with_window_intents};
@@ -27,11 +28,27 @@ const APP: AppInfo = AppInfo {
     version: env!("CARGO_PKG_VERSION"),
 };
 
-/// The app's services, built once so every frame hands the runtime the same host.
-fn host() -> Arc<Host> {
-    static HOST: OnceLock<Arc<Host>> = OnceLock::new();
-    HOST.get_or_init(|| Arc::new(Host::builder(APP).build()))
-        .clone()
+/// Base host configured with shared `I18n`, specialized per active `Lang` without bumping
+/// `Host::generation()` between frames when the language is unchanged.
+fn host_for(lang: Lang) -> Arc<Host> {
+    static BASE: OnceLock<Host> = OnceLock::new();
+    static CACHED: Mutex<Option<(Lang, Arc<Host>)>> = Mutex::new(None);
+    let base = BASE.get_or_init(|| Host::builder(APP).i18n(crate::i18n::shared()).build());
+    let mut guard = CACHED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((cached_lang, cached_host)) = guard.as_ref()
+        && *cached_lang == lang
+    {
+        return Arc::clone(cached_host);
+    }
+    let next = Arc::new(base.with_lang(lang));
+    *guard = Some((lang, Arc::clone(&next)));
+    next
+}
+
+fn ui_fonts_for(lang: Lang) -> UiFonts<'static> {
+    UiFonts::new(&I18nScripts).ui_language(crate::i18n::code(lang))
 }
 
 /// Installs the runtime on the native app's context, with the platform's windows and the
@@ -60,17 +77,33 @@ fn spec(shell: ShellInfo, windows: Arc<dyn WindowSystem>) -> InstallSpec {
 }
 
 fn install_spec(ctx: &egui::Context, spec: InstallSpec) -> Result<(), String> {
-    let fonts = UiFonts::new(&I18nScripts);
+    let codes: Vec<&'static str> = crate::i18n::languages().iter().map(|l| l.code).collect();
+    let lang = crate::i18n::current();
+    let fonts = ui_fonts_for(lang).languages(&codes);
     embed::install(ctx, spec, &fonts)
         .map(|_| ())
         .map_err(|error| format!("the runtime could not be installed: {error}"))
 }
 
+/// Re-installs the UI font stack when the active language changes so script shaping/fallbacks match.
+pub fn install_fonts(ctx: &egui::Context, lang: Lang) {
+    let codes: Vec<&'static str> = crate::i18n::languages().iter().map(|l| l.code).collect();
+    let _ = ui_fonts_for(lang).languages(&codes).install(ctx);
+}
+
 /// Before each frame, from `raw_input_hook`: the app's theme as the runtime's root, and its host.
 /// StencilCraft binds neither F6 nor Tab, so no framework binding is unbound.
 pub fn before_input(ctx: &egui::Context, theme: stencilcraft_ui_egui::ColorTheme) {
+    let lang = crate::i18n::current();
+    let rtl = crate::i18n::is_rtl_lang(lang);
+    let dir = if rtl { Direction::Rtl } else { Direction::Ltr };
+    ctx.all_styles_mut(|style| {
+        if style.right_to_left != rtl {
+            style.right_to_left = rtl;
+        }
+    });
     embed::before_input(ctx, |_output| {
-        FrameInput::new(stencilcraft_ui_egui::root_env(theme)).host(host())
+        FrameInput::new(stencilcraft_ui_egui::root_env(theme).direction(dir)).host(host_for(lang))
     });
 }
 

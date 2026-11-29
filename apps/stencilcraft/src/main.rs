@@ -278,9 +278,10 @@ impl Settings for UserPrefs {
     const SCHEMA_VERSION: u32 = 1;
 }
 
-/// An arrow key pressed alone or with Shift: the nudge in screen pixels (Silhouette moves about
-/// 2 px per press, 16 px with Shift).
-fn arrow_nudge(ctx: &egui::Context) -> Option<(f64, f64)> {
+/// An arrow key pressed alone or with Shift: unit direction `(dx, dy)` in screen axes and whether
+/// Shift was held. Used to nudge selected shapes (2 px / 16 px) or pan the canvas (40 px / 160 px)
+/// when nothing is selected.
+fn arrow_step(ctx: &egui::Context) -> Option<(f64, f64, bool)> {
     ctx.input_mut(|input| {
         for (key, dx, dy) in [
             (egui::Key::ArrowLeft, -1.0, 0.0),
@@ -288,9 +289,12 @@ fn arrow_nudge(ctx: &egui::Context) -> Option<(f64, f64)> {
             (egui::Key::ArrowUp, 0.0, -1.0),
             (egui::Key::ArrowDown, 0.0, 1.0),
         ] {
-            for (mods, step) in [(egui::Modifiers::SHIFT, 16.0), (egui::Modifiers::NONE, 2.0)] {
+            for (mods, shift) in [
+                (egui::Modifiers::SHIFT, true),
+                (egui::Modifiers::NONE, false),
+            ] {
                 if consume_exact(input, mods, key) {
-                    return Some((dx * step, dy * step));
+                    return Some((dx, dy, shift));
                 }
             }
         }
@@ -2730,6 +2734,16 @@ impl StencilApp {
         });
     }
 
+    /// Pans the canvas view by `dx_px`/`dy_px` screen pixels (positive moves the viewport
+    /// right/down over the board). Guarded against non-finite or non-positive zoom.
+    pub fn pan_canvas_by_px(&mut self, dx_px: f32, dy_px: f32) {
+        let zoom = self.view.zoom;
+        if !zoom.is_finite() || zoom <= 0.0 || !dx_px.is_finite() || !dy_px.is_finite() {
+            return;
+        }
+        self.view.pan_mm += egui::vec2(dx_px / zoom, dy_px / zoom);
+    }
+
     /// Move the dragged selection so its bounds sit `total_screen` from where the drag
     /// began, snapped by `snap.point` (grid, guides, objects, spacing, points as the
     /// document's snap settings say). The snap's lines become the smart guides.
@@ -3656,9 +3670,16 @@ impl StencilApp {
             self.handle_menu_action(TopMenuAction::TogglePrintBorder);
         } else if ctx.input_mut(|input| consume_exact(input, cmd_shift, egui::Key::L)) {
             self.handle_menu_action(TopMenuAction::ToggleCutBorder);
-        } else if let Some((dx, dy)) = (!self.editing_points()).then(|| arrow_nudge(ctx)).flatten()
+        } else if let Some((dx, dy, shift)) =
+            (!self.editing_points()).then(|| arrow_step(ctx)).flatten()
         {
-            self.nudge_selection(dx, dy);
+            if self.selected_shapes.is_empty() {
+                let step = if shift { 160.0 } else { 40.0 };
+                self.pan_canvas_by_px(dx as f32 * step, dy as f32 * step);
+            } else {
+                let step = if shift { 16.0 } else { 2.0 };
+                self.nudge_selection(dx * step, dy * step);
+            }
         } else if let Some(side) = ctx.input_mut(|input| {
             [
                 (egui::Key::ArrowLeft, panels::ScreenSide::Left),
@@ -9423,10 +9444,30 @@ mod tests {
 
         // Arrow keys nudge by 2 px, Shift by 16 px.
         app.set_selection([1]);
+        let pan_before_nudge = app.view.pan_mm;
         press_key(&mut app, egui::Key::ArrowRight, egui::Modifiers::NONE);
         assert!((bounds(&app, 1).x0 - (a.x0 + 2.0 * px)).abs() < 1e-6);
+        assert_eq!(
+            app.view.pan_mm, pan_before_nudge,
+            "nudging a selection does not pan the canvas"
+        );
         press_key(&mut app, egui::Key::ArrowDown, egui::Modifiers::SHIFT);
         assert!((bounds(&app, 1).y0 - (a.y0 + 16.0 * px)).abs() < 1e-6);
+
+        // With nothing selected, arrow keys pan the canvas (40 px, Shift 160 px).
+        app.set_selection([]);
+        let pan0 = app.view.pan_mm;
+        let zoom = app.view.zoom;
+        press_key(&mut app, egui::Key::ArrowRight, egui::Modifiers::NONE);
+        assert!((app.view.pan_mm.x - (pan0.x + 40.0 / zoom)).abs() < 1e-5);
+        assert!((app.view.pan_mm.y - pan0.y).abs() < 1e-5);
+        press_key(&mut app, egui::Key::ArrowDown, egui::Modifiers::SHIFT);
+        assert!((app.view.pan_mm.y - (pan0.y + 160.0 / zoom)).abs() < 1e-5);
+        press_key(&mut app, egui::Key::ArrowLeft, egui::Modifiers::NONE);
+        assert!((app.view.pan_mm.x - pan0.x).abs() < 1e-5);
+        press_key(&mut app, egui::Key::ArrowUp, egui::Modifiers::SHIFT);
+        assert!((app.view.pan_mm.y - pan0.y).abs() < 1e-5);
+        app.set_selection([1]);
 
         // Arrange: Bring to Front puts shape 1 last in drawing order.
         app.handle_menu_action(TopMenuAction::Arrange(ArrangeOrder::Front));

@@ -39,7 +39,7 @@ impl FileStores {
     /// Stores under the platform data folder (`None` folders on the web build).
     pub fn open() -> Self {
         #[cfg(not(target_arch = "wasm32"))]
-        let base = craft_settings::paths::data_dir("stencilcraft");
+        let base = crate::profile::data_dir();
         #[cfg(target_arch = "wasm32")]
         let base: Option<std::path::PathBuf> = None;
         let recovery = base.as_ref().map(|d| Recovery::new(d.join("recovery")));

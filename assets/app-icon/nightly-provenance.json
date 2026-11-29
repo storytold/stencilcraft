@@ -1,0 +1,53 @@
+{
+  "title": "StencilCraft nightly deep-background icons",
+  "author": "StencilCraft contributors",
+  "license": "MIT OR Apache-2.0",
+  "inputs": [
+    {
+      "path": "assets/app-icon/stencilcraft.svg",
+      "sha256": "4acd80bfb4c7d6b6853aca00ecd3213abc18d0cc5848ee83ac4dfdebb4c8e8de",
+      "purpose": "Vector master icon"
+    }
+  ],
+  "method": {
+    "kind": "code-generated derivative of the project-owned icon",
+    "original_palette": {
+      "ink": "#0b0b0c",
+      "paper": "#efe9dc",
+      "background": "#702387"
+    },
+    "nightly_background": "#2c0d36",
+    "transform": "Replace background field #702387 with deep midnight plum #2c0d36 while keeping foreground paper (#efe9dc) and ink (#0b0b0c) unchanged; render 256px Linux/Windows master, 1024px macOS master on Apple's 824/1024 grid, and pack native-size PNG frames into ICO and ICNS. No badge, crescent or letter."
+  },
+  "outputs": {
+    "assets/app-icon/stencilcraft-nightly.svg": "066a818c5f7221562eb304038130bb3cd33748921f8120ed643997a1d801bf9b",
+    "assets/app-icon/stencilcraft-nightly.png": "095530b6a9d5349cddcb3ab252d3e0a936bbbd1f13ea2a4f2252e2aeda84fa46",
+    "assets/app-icon/stencilcraft-nightly-1024.png": "fc95ccb732470e80258fa7625dbf9ebfb591e8a7d8f3311775b19a0a3f85ea9f",
+    "assets/app-icon/stencilcraft-nightly.ico": "a92c37bf324abed2eb0ac66ba4dc9917a11c13f4a343b2dd6b0c114ca07e5bb5",
+    "assets/app-icon/stencilcraft-nightly.icns": "4e88c1b1cb7e562349fbfa1dfcc999bff7d4d15781df5cb2212c63c9e7d41ebe"
+  },
+  "ico_frame_sizes": [
+    16,
+    20,
+    24,
+    32,
+    40,
+    48,
+    64,
+    128,
+    256
+  ],
+  "icns_png_slots": {
+    "icp4": 16,
+    "icp5": 32,
+    "ic11": 32,
+    "icp6": 64,
+    "ic12": 64,
+    "ic07": 128,
+    "ic08": 256,
+    "ic13": 256,
+    "ic09": 512,
+    "ic14": 512,
+    "ic10": 1024
+  }
+}

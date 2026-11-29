@@ -45,7 +45,15 @@ stencilcraft-tiling = { workspace = true }
 stencilcraft-ui-egui = { workspace = true }
 craft-raster-codecs = { workspace = true }
 kurbo = { workspace = true }
+log = { workspace = true }
 tiny-skia = { workspace = true }
+
+[build-dependencies]
+# Icon + VERSIONINFO for stencilcraft.exe; build.rs only uses it when the target is Windows.
+winresource = "0.1"
+
+[target.'cfg(windows)'.dependencies]
+winsafe = { version = "0.0.29", default-features = false, features = ["kernel"] }
 
 [dev-dependencies]
 # A font built in code for the font-file test (no font file in this repository).

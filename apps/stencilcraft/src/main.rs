@@ -53,6 +53,8 @@ use stencilcraft_engine::{Alignment, BooleanOperation, Command, DistributionAxis
 /// connection (the same session core the CLI's `mcp` mode uses).
 mod actions;
 mod arc_draw;
+mod build_channel;
+mod build_flavor;
 mod click_draw;
 mod colour_panels;
 mod control;
@@ -66,8 +68,12 @@ mod freehand;
 mod glyph_source;
 mod graphic_styles;
 mod home;
+mod launch_profile;
 mod measure_tool;
+mod nightly_session;
 mod print_preview;
+mod profile;
+mod profile_root;
 mod spelling;
 
 /// The menu bar (Silhouette Studio order plus Illustrator-grade items; docs/menu-map.md).
@@ -91,8 +97,11 @@ mod text_tool;
 mod tool_rail;
 mod trace_panel;
 
-const APP_ICON_PNG: &[u8] =
-    include_bytes!("../../../assets/app-icon/hicolor/256x256/apps/ai.storyteller.stencilcraft.png");
+const APP_ICON_PNG: &[u8] = if cfg!(stencilcraft_nightly_v1) {
+    include_bytes!("../../../assets/app-icon/stencilcraft-nightly.png")
+} else {
+    include_bytes!("../../../assets/app-icon/hicolor/256x256/apps/ai.storyteller.stencilcraft.png")
+};
 
 /// Persistent user preferences stored via `craft-settings`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1153,38 +1162,123 @@ fn machine_paths(doc: &stencilcraft_doc::Document) -> Vec<Vec<(f64, f64)>> {
 }
 
 fn main() -> Result<(), String> {
-    let mut control_port: Option<u16> = None;
-    let mut open_path: Option<String> = None;
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--control" => {
-                let port = args.next().ok_or("--control needs a port".to_string())?;
-                control_port = Some(
-                    port.parse()
-                        .map_err(|_| "--control needs a numeric port".to_string())?,
-                );
+    let argv: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    // Plain `--version`, or the Launcher's `--launch-profile nightly-v1 --profile-root <dir>
+    // --version`: answered before logging, root validation, or any window.
+    if build_flavor::version_query(&argv)
+        || (build_flavor::COMPILED == build_flavor::BuildFlavor::NightlyV1
+            && launch_profile::version_query(&argv))
+    {
+        println!(
+            "{}",
+            build_flavor::version_line(
+                build_flavor::COMPILED,
+                build_flavor::STABLE_VERSION_LINE,
+                build_flavor::VERSION,
+            )
+        );
+        return Ok(());
+    }
+
+    let launch = launch_profile::parse(argv)
+        .and_then(|launch| {
+            build_flavor::require_profile(build_flavor::COMPILED, &launch.profile)?;
+            launch_profile::prepare(launch, |root| {
+                launch_profile::validate_root(
+                    root,
+                    |key| std::env::var_os(key),
+                    std::env::current_exe().ok().as_deref(),
+                )
+            })
+        })
+        .map_err(|error| {
+            eprintln!("StencilCraft launch profile: {error}");
+            error
+        })?;
+    let nightly = launch.profile.is_nightly();
+    launch_profile::install(launch.profile).map_err(|error| {
+        eprintln!("StencilCraft launch profile: {error}");
+        error
+    })?;
+
+    let mut session = nightly_session::shared();
+    let mut previous_unclean = false;
+    if nightly {
+        match nightly_session::Session::begin_with_health(
+            launch_profile::current().root(),
+            build_flavor::VERSION,
+            option_env!("STENCILCRAFT_NIGHTLY_COMMIT"),
+        ) {
+            Ok((watch, unavailable)) => {
+                previous_unclean = watch
+                    .as_ref()
+                    .is_some_and(nightly_session::Session::previous_unclean);
+                if unavailable {
+                    log::warn!("another StencilCraft Nightly holds this profile's session record");
+                }
+                session = nightly_session::shared_with(watch);
             }
-            "-h" | "--help" => {
-                println!("stencilcraft — desktop app");
-                println!(
-                    "usage: stencilcraft [--control PORT] [FILE.{}]",
-                    stencilcraft_doc::FORMAT_EXTENSION
-                );
-                return Ok(());
+            Err(error) => {
+                log::warn!("Nightly session state unavailable: {error}");
             }
-            other => open_path = Some(other.to_string()),
         }
     }
+
+    let mut control_port: Option<u16> = None;
+    let mut open_path: Option<String> = None;
+    if nightly {
+        // Nightly's first argument is the `--` separator from `launch_profile::parse`;
+        // everything after it is a file name, never an option.
+        if let Some(first) = launch.args.get(1) {
+            open_path = Some(first.to_string_lossy().into_owned());
+        }
+    } else {
+        let mut args = launch.args.into_iter();
+        let mut files_only = false;
+        while let Some(arg) = args.next() {
+            if files_only {
+                open_path = Some(arg.to_string_lossy().into_owned());
+                continue;
+            }
+            match arg.to_str() {
+                Some("--") => files_only = true,
+                Some("--control") => {
+                    let port = args
+                        .next()
+                        .ok_or_else(|| "--control needs a port".to_string())?;
+                    control_port = Some(
+                        port.to_string_lossy()
+                            .parse()
+                            .map_err(|_| "--control needs a numeric port".to_string())?,
+                    );
+                }
+                Some("-h" | "--help") => {
+                    println!("stencilcraft — desktop app");
+                    println!(
+                        "usage: stencilcraft [--control PORT] [FILE.{}]",
+                        stencilcraft_doc::FORMAT_EXTENSION
+                    );
+                    return Ok(());
+                }
+                _ => open_path = Some(arg.to_string_lossy().into_owned()),
+            }
+        }
+    }
+
     let decision = craft_window::policy::decide_for(
         craft_window::Prefix::new("STENCILCRAFT"),
         craft_window::policy::Backend::from_env(),
         craft_window::policy::TitleBarPref::Integrated,
     );
 
+    let app_title = if nightly {
+        "StencilCraft Nightly"
+    } else {
+        "StencilCraft"
+    };
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1120.0, 760.0])
-        .with_title("StencilCraft");
+        .with_title(app_title);
 
     if let Ok(rgba) = craft_raster_codecs::common::decode_rgba(
         APP_ICON_PNG,
@@ -1203,23 +1297,39 @@ fn main() -> Result<(), String> {
     let mut app = StencilApp::new(open_path.as_deref());
     let install_frame = decision;
     app.control_port = control_port;
+    app.nightly_session = session.clone();
+    if previous_unclean {
+        app.unclean_notice_shown = true;
+        app.status = "Previous StencilCraft Nightly session ended unexpectedly.".to_string();
+    }
     if open_path.is_none() {
         app.open_new_document(0);
     }
 
-    let options = eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
         viewport,
         ..Default::default()
     };
-    eframe::run_native(
-        "stencilcraft",
+    if nightly {
+        options.persistence_path = profile::config_dir().map(|dir| dir.join("eframe.ron"));
+    }
+    let exit_session = session;
+    let app_id = if nightly {
+        "stencilcraft-nightly"
+    } else {
+        "stencilcraft"
+    };
+    let result = eframe::run_native(
+        app_id,
         options,
         Box::new(move |cc| {
             framework::install(&cc.egui_ctx, install_frame)?;
             Ok(Box::new(app.with_egui(cc)))
         }),
     )
-    .map_err(|e| format!("stencilcraft: {e}"))
+    .map_err(|e| format!("stencilcraft: {e}"));
+    nightly_session::finish_once(&exit_session, false);
+    result
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1561,6 +1671,9 @@ pub struct StencilApp {
     pub control_jobs: Option<control::Jobs>,
     /// Settings of the Transform, Replicate, Offset, Modify and Point Editing panels.
     pub panels: panels::PanelState,
+    /// Nightly session-health handle (empty in stable builds).
+    pub nightly_session: nightly_session::Shared,
+    pub unclean_notice_shown: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1867,6 +1980,8 @@ impl StencilApp {
             control_port: None,
             control_jobs: None,
             panels: panels::PanelState::default(),
+            nightly_session: nightly_session::shared(),
+            unclean_notice_shown: false,
         }
     }
 
@@ -1949,7 +2064,12 @@ impl StencilApp {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let (store, _report) = SettingsStore::<UserPrefs>::open(Location::Auto);
+            let location = if launch_profile::current().is_nightly() {
+                profile::config_dir().map_or(Location::Memory, Location::Dir)
+            } else {
+                Location::Auto
+            };
+            let (store, _report) = SettingsStore::<UserPrefs>::open(location);
             self.prefs = store.get().clone();
             self.stores = library_panel::FileStores::open();
             self.restore_machine_prefs();
@@ -4537,7 +4657,12 @@ impl StencilApp {
             .unwrap_or_else(|| {
                 format!("{}.{}", self.doc_title, stencilcraft_doc::FORMAT_EXTENSION)
             });
-        let title_text = format!("StencilCraft — {doc_name}");
+        let app_name = if launch_profile::current().is_nightly() {
+            "StencilCraft Nightly"
+        } else {
+            "StencilCraft"
+        };
+        let title_text = format!("{app_name} — {doc_name}");
 
         let menus = self.build_menu_bar();
         let mut chosen_action = None;
@@ -7914,6 +8039,10 @@ fn request_screenshot(ctx: &egui::Context, path: String, job: control::Job) {
 impl eframe::App for StencilApp {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, "recent_files", &self.recent_files);
+    }
+
+    fn on_exit(&mut self) {
+        nightly_session::finish_once(&self.nightly_session, self.unclean_notice_shown);
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, _raw_input: &mut egui::RawInput) {

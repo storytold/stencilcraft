@@ -1,14 +1,18 @@
 # Menu map
 
-This is the design for StencilCraft's menu bar. The aim is that a Silhouette Studio user
-finds things where they expect them, with the depth of VectorCraft or Adobe Illustrator
-for anything useful in cutting and stencil work.
+The live menu follows VectorCraft's applicable hierarchy for a consistent Craft suite
+experience, with StencilCraft fabrication-specific commands retained in their relevant
+menus and under Machine. The source of truth is `apps/stencilcraft/src/menus.rs`, shared
+by the native macOS menu and the in-window menu on other platforms.
 
-- **Order and names**: File, Edit, View, Panels and Object keep Silhouette Studio's names
-  and item order where the item exists there (observed in SS 5.0.539; see
-  [`reference-apps.md`](reference-apps.md)). Illustrator/VectorCraft-grade items are added
-  after the Silhouette items in the same menu, or in the extra menus (Type, Select, Effect,
-  Machine).
+Top-level: **File · Edit · Object · Type · Select · Effect · View · Window · Machine · Help**.
+
+The tables below are the original Silhouette-oriented feature inventory, not a claim
+about current menu placement or availability. Existing commands are wired to their
+real actions; meaningful unimplemented commands are disabled. VectorCraft-only
+features such as multi-artboards, 3D, perspective and print color separation are not
+copied into StencilCraft.
+
 - **Shortcuts**: Silhouette's shortcut wins where it has one. Otherwise we use
   Illustrator's, unless it clashes with a Silhouette one; then we pick a free key and mark
   it *ours*. Ctrl means Cmd on macOS.
@@ -25,8 +29,6 @@ for anything useful in cutting and stencil work.
   file or view handling in the desktop shell (`apps/stencilcraft/src/main.rs`) that is not
   a document edit.
 
-Top level: **File · Edit · Object · Type · Select · Effect · View · Panels · Machine · Help**.
-Panels is shown as "Window" on macOS, as the platform expects.
 
 ## File
 

@@ -1,8 +1,8 @@
-//! The menu bar: Silhouette Studio's menus and item order where the item exists there, with
-//! Illustrator/VectorCraft items added after them and in the Type, Select, Effect and Machine
-//! menus (`docs/menu-map.md`). Items with no engine command yet are listed disabled with a
-//! "Not yet implemented" tooltip, so the structure is complete and users find where things
-//! will be.
+//! The menu bar follows VectorCraft’s shared editing hierarchy, retaining fabrication-specific
+//! actions in their relevant menus and the Machine menu. Applicable unimplemented items are
+//! explicitly disabled rather than dispatching a substitute (`docs/menu-map.md`).
+
+pub mod native;
 
 use std::cell::Cell;
 
@@ -285,7 +285,7 @@ pub fn build(app: &StencilApp) -> Vec<MenuItem<A>> {
         MenuItem::submenu("Select", select(app)),
         MenuItem::submenu("Effect", effect(app)),
         MenuItem::submenu("View", view(app)),
-        MenuItem::submenu("Panels", panels(app)),
+        MenuItem::submenu("Window", panels(app)),
         MenuItem::submenu("Machine", machine(app)),
         MenuItem::submenu("Help", help()),
     ]
@@ -313,13 +313,24 @@ fn file(app: &StencilApp) -> Vec<MenuEntry<A>> {
             .shortcut(kbd(cmd_shift(), Key::N))
             .into(),
         item("Open…", A::OpenDoc).shortcut(kbd(CMD, Key::O)).into(),
-        sub("Open Recent", recent),
-        item("Open Recovered…", A::ShowPanel(P::Library))
-            .enabled(!app.stores.recovered.is_empty())
+        sub("Open Recent Files", recent),
+        todo("Show in Folder"),
+        SEP,
+        item("Close", A::CloseDoc).shortcut(kbd(CMD, Key::W)).into(),
+        todo("Close All"),
+        item("Save", A::SaveDoc).shortcut(kbd(CMD, Key::S)).into(),
+        item("Save As…", A::SaveAsDoc)
+            .shortcut(kbd(cmd_shift(), Key::S))
             .into(),
+        todo("Save a Copy…"),
+        todo("Save as Template…"),
+        item("Save as PDF…", A::Export(crate::file_menu::ExportKind::Pdf)).into(),
+        todo("Revert"),
+        SEP,
         item("Merge…", A::ImportSvg)
             .shortcut(kbd(cmd_shift(), Key::O))
             .into(),
+        todo("Place…"),
         sub(
             "Import",
             vec![
@@ -335,41 +346,51 @@ fn file(app: &StencilApp) -> Vec<MenuEntry<A>> {
             ],
         ),
         SEP,
-        item("Save", A::SaveDoc).shortcut(kbd(CMD, Key::S)).into(),
-        item("Save As…", A::SaveAsDoc)
-            .shortcut(kbd(cmd_shift(), Key::S))
-            .into(),
-        item("Save Selection As…", A::SaveSelectionAs)
-            .enabled(!app.selected_shapes.is_empty())
-            .into(),
         sub(
             "Export",
             vec![
-                item("SVG…", A::ExportSvg).into(),
+                item("Export As SVG…", A::ExportSvg).into(),
+                item(
+                    "Export As PNG…",
+                    A::Export(crate::file_menu::ExportKind::Png),
+                )
+                .into(),
+                item(
+                    "Export As JPEG…",
+                    A::Export(crate::file_menu::ExportKind::Jpeg),
+                )
+                .into(),
+                item(
+                    "Export As PDF…",
+                    A::Export(crate::file_menu::ExportKind::Pdf),
+                )
+                .into(),
                 item("Print & Cut SVG…", A::ExportPrintCutSvg).into(),
                 item("DXF (R14 ASCII)…", A::ExportDxf).into(),
                 item("G-code (Grbl)…", A::ExportGcode).into(),
                 item("Tiled SVG Sheets…", A::ExportTiledSvg).into(),
-                SEP,
-                item("PDF…", A::Export(crate::file_menu::ExportKind::Pdf)).into(),
-                item("PNG…", A::Export(crate::file_menu::ExportKind::Png)).into(),
-                item("JPEG…", A::Export(crate::file_menu::ExportKind::Jpeg)).into(),
             ],
         ),
+        item("Save Selection As…", A::SaveSelectionAs)
+            .enabled(!app.selected_shapes.is_empty())
+            .into(),
+        todo("Export Selection…"),
         SEP,
-        item("Library…", A::ShowPanel(P::Library)).into(),
-        item("Scan…", A::ShowPanel(P::PixScan)).into(),
+        item("Document Setup…", A::ShowPanel(P::PageSetup)).into(),
+        todo("File Info…"),
         SEP,
         item("Print…", A::Print).shortcut(kbd(CMD, Key::P)).into(),
         item("Print Page Setup…", A::ShowPanel(P::PageSetup)).into(),
+        SEP,
+        item("Open Recovered…", A::ShowPanel(P::Library))
+            .enabled(!app.stores.recovered.is_empty())
+            .into(),
+        item("Library…", A::ShowPanel(P::Library)).into(),
+        item("Scan…", A::ShowPanel(P::PixScan)).into(),
         item("Send to Machine…", A::ShowSend)
             .shortcut(kbd(CMD, Key::L))
             .into(),
-        item("Document Setup…", A::ShowPanel(P::PageSetup)).into(),
         SEP,
-        item("Close Tab", A::CloseDoc)
-            .shortcut(kbd(CMD, Key::W))
-            .into(),
         item("Quit", A::Quit).shortcut(kbd(CMD, Key::Q)).into(),
     ]
 }
@@ -406,10 +427,24 @@ fn edit_menu(app: &StencilApp) -> Vec<MenuEntry<A>> {
         item("Paste in Place", A::Paste(PasteMode::InPlace))
             .shortcut(kbd(cmd_shift(), Key::V))
             .into(),
-        item("Delete", A::Delete)
+        todo("Paste without Formatting"),
+        item("Clear", A::Delete)
             .shortcut(kbd(NONE, Key::Delete))
             .enabled(any)
             .into(),
+        SEP,
+        todo("Find and Replace…"),
+        todo("Find Next"),
+        sub(
+            "Spelling",
+            vec![
+                item("Check Spelling…", A::CheckSpelling)
+                    .shortcut(kbd(NONE, Key::F7))
+                    .into(),
+                todo("Auto Spell Check"),
+            ],
+        ),
+        todo("Edit Custom Dictionary…"),
         SEP,
         item("Duplicate", A::Duplicate)
             .shortcut(kbd(CMD, Key::D))
@@ -425,6 +460,7 @@ fn edit_menu(app: &StencilApp) -> Vec<MenuEntry<A>> {
         item("Select by Color…", A::ShowPanel(P::SelectByColor)).into(),
         SEP,
         item("History…", A::ShowPanel(P::History)).into(),
+        todo("Keyboard Shortcuts…"),
         item("Preferences…", A::ShowPanel(P::Preferences))
             .shortcut(kbd(CMD, Key::K))
             .into(),
@@ -439,14 +475,45 @@ fn object(app: &StencilApp) -> Vec<MenuEntry<A>> {
     let align = |label: &str, a: Alignment| when(label, A::Align(a), many);
     vec![
         sub(
-            "Mirror",
+            "Transform",
             vec![
-                when(
-                    "Flip Horizontal",
-                    A::Flip(DistributionAxis::Horizontal),
-                    any,
+                item("Transform Again", A::TransformAgain)
+                    .shortcut(kbd(cmd_shift(), Key::D))
+                    .enabled(any)
+                    .into(),
+                SEP,
+                item("Move…", A::ShowPanel(P::Transform)).into(),
+                item("Rotate…", A::ShowPanel(P::Transform)).into(),
+                sub(
+                    "Reflect…",
+                    vec![
+                        when(
+                            "Flip Horizontal",
+                            A::Flip(DistributionAxis::Horizontal),
+                            any,
+                        ),
+                        when("Flip Vertical", A::Flip(DistributionAxis::Vertical), any),
+                    ],
                 ),
-                when("Flip Vertical", A::Flip(DistributionAxis::Vertical), any),
+                item("Scale…", A::ShowPanel(P::Transform)).into(),
+                item("Shear…", A::ShowPanel(P::Transform)).into(),
+                SEP,
+                item("Transform Each…", A::ShowPanel(P::Transform)).into(),
+                SEP,
+                todo("Reset Bounding Box"),
+                todo("Rotate Bounding Box…"),
+                SEP,
+                sub(
+                    "Rotate Presets",
+                    vec![
+                        when("Rotate 15° Clockwise", A::RotateBy(15), any),
+                        when("Rotate 15° Counterclockwise", A::RotateBy(-15), any),
+                        when("Rotate 90° Clockwise", A::RotateBy(90), any),
+                        when("Rotate 90° Counterclockwise", A::RotateBy(-90), any),
+                        when("Rotate 180°", A::RotateBy(180), any),
+                        item("Custom…", A::ShowPanel(P::Transform)).into(),
+                    ],
+                ),
             ],
         ),
         sub(
@@ -489,12 +556,15 @@ fn object(app: &StencilApp) -> Vec<MenuEntry<A>> {
         sub(
             "Align",
             vec![
-                align("Left", Alignment::Left),
-                align("Center", Alignment::HorizontalCenter),
-                align("Right", Alignment::Right),
-                align("Top", Alignment::Top),
-                align("Middle", Alignment::VerticalCenter),
-                align("Bottom", Alignment::Bottom),
+                align("Horizontal Align Left", Alignment::Left),
+                align("Horizontal Align Center", Alignment::HorizontalCenter),
+                align("Horizontal Align Right", Alignment::Right),
+                SEP,
+                todo("Horizontal & Vertical Align Center"),
+                SEP,
+                align("Vertical Align Top", Alignment::Top),
+                align("Vertical Align Center", Alignment::VerticalCenter),
+                align("Vertical Align Bottom", Alignment::Bottom),
                 SEP,
                 when("Center to Page", A::CenterToPage, any),
                 // The key is the last shape selected (shift-click it last).
@@ -512,15 +582,27 @@ fn object(app: &StencilApp) -> Vec<MenuEntry<A>> {
                     .map(|(label, a)| when(label, A::AlignToKey(a), many))
                     .collect(),
                 ),
+            ],
+        ),
+        sub(
+            "Distribute",
+            vec![
+                todo("Horizontal Distribute Left"),
+                todo("Horizontal Distribute Center"),
+                todo("Horizontal Distribute Right"),
+                SEP,
+                todo("Vertical Distribute Top"),
+                todo("Vertical Distribute Center"),
+                todo("Vertical Distribute Bottom"),
                 SEP,
                 // Even spacing needs three or more shapes (the engine refuses fewer).
                 when(
-                    "Space Horizontally",
+                    "Horizontal Distribute Space",
                     A::Distribute(DistributionAxis::Horizontal),
                     app.selected_shapes.len() >= 3,
                 ),
                 when(
-                    "Space Vertically",
+                    "Vertical Distribute Space",
                     A::Distribute(DistributionAxis::Vertical),
                     app.selected_shapes.len() >= 3,
                 ),
@@ -531,17 +613,149 @@ fn object(app: &StencilApp) -> Vec<MenuEntry<A>> {
                 ),
             ],
         ),
+        SEP,
+        item("Group", A::Group)
+            .shortcut(kbd(CMD, Key::G))
+            .enabled(many)
+            .into(),
+        item("Ungroup", A::Ungroup)
+            .shortcut(kbd(cmd_shift(), Key::G))
+            .enabled(any)
+            .into(),
         sub(
-            "Rotate",
+            "Lock",
             vec![
-                when("Rotate 15° Clockwise", A::RotateBy(15), any),
-                when("Rotate 15° Counterclockwise", A::RotateBy(-15), any),
-                when("Rotate 90° Clockwise", A::RotateBy(90), any),
-                when("Rotate 90° Counterclockwise", A::RotateBy(-90), any),
-                when("Rotate 180°", A::RotateBy(180), any),
-                item("Custom…", A::ShowPanel(P::Transform)).into(),
+                edit_key("Selection", E::Lock, any, CMD, Key::Num2),
+                todo("All Artwork Above"),
+                todo("Other Layers"),
             ],
         ),
+        edit_key("Unlock All", E::UnlockAll, true, cmd_alt(), Key::Num2),
+        sub(
+            "Hide",
+            vec![
+                edit_key("Selection", E::Hide, any, CMD, Key::Num3),
+                todo("All Artwork Above"),
+                todo("Other Layers"),
+                todo("Unselected Artwork"),
+            ],
+        ),
+        edit_key("Show All", E::ShowAll, true, cmd_alt(), Key::Num3),
+        SEP,
+        edit("Expand…", E::ToPath, any),
+        todo("Expand Appearance"),
+        todo("Crop Image"),
+        todo("Rasterize…"),
+        todo("Create Trim Marks"),
+        SEP,
+        sub(
+            "Path",
+            vec![
+                edit_key("Join", E::Join, any, cmd_shift(), Key::J),
+                edit_key(
+                    "Average…",
+                    E::Average(NodeAxis::Both),
+                    nodes,
+                    cmd_alt(),
+                    Key::J,
+                ),
+                todo("Average & Join…"),
+                SEP,
+                edit("Outline Stroke", E::OutlineStroke, any),
+                edit("Offset Path…", E::Offset { internal: false }, true),
+                todo("Reverse Path Direction"),
+                SEP,
+                edit_key("Simplify…", E::Simplify, any, CMD, Key::J),
+                eff("Smooth…", crate::effects::EffectMenu::Smooth),
+                todo("Add Anchor Points"),
+                edit("Delete Points", E::DeleteNodes, nodes),
+                todo("Split Into Grid…"),
+                todo("Clean Up…"),
+                SEP,
+                edit("Break at Point", E::Break, nodes),
+                edit("Close Path", E::Close, any),
+                edit("Merge Points", E::MergeNodes, nodes),
+                item("Point Editing Panel…", A::ShowPanel(P::Points)).into(),
+            ],
+        ),
+        sub(
+            "Shape",
+            vec![
+                todo("Convert to Shape"),
+                edit("Expand Shape", E::ToPath, any),
+            ],
+        ),
+        sub(
+            "Repeat",
+            vec![
+                todo("Radial"),
+                todo("Grid"),
+                todo("Mirror"),
+                SEP,
+                todo("Release"),
+                todo("Options…"),
+            ],
+        ),
+        sub(
+            "Objects on Path",
+            vec![
+                eff("Attach…", crate::effects::EffectMenu::ObjectOnPath),
+                todo("Expand"),
+            ],
+        ),
+        sub(
+            "Envelope Distort",
+            vec![
+                eff("Make with Warp…", crate::effects::EffectMenu::WarpArc),
+                todo("Reset with Warp…"),
+                when(
+                    "Make with Mesh…",
+                    A::BeginDistort {
+                        rows: 3,
+                        columns: 3,
+                    },
+                    any,
+                ),
+                todo("Make with Top Object"),
+                SEP,
+                todo("Release"),
+                todo("Envelope Options…"),
+                todo("Expand"),
+            ],
+        ),
+        sub(
+            "Image Trace",
+            vec![
+                item("Image Trace…", A::ShowPanel(P::Trace)).into(),
+                todo("Make"),
+                todo("Make and Expand"),
+                todo("Release"),
+                todo("Expand"),
+            ],
+        ),
+        sub(
+            "Clipping Mask",
+            vec![
+                item("Make", A::ClipMake)
+                    .shortcut(kbd(CMD, Key::Num7))
+                    .enabled(app.selected_shapes.len() >= 2)
+                    .into(),
+                item("Release", A::ClipRelease)
+                    .shortcut(kbd(cmd_alt(), Key::Num7))
+                    .enabled(any)
+                    .into(),
+                todo("Edit Contents"),
+                todo("Edit Clipping Path"),
+            ],
+        ),
+        sub(
+            "Compound Path",
+            vec![
+                edit_key("Make", E::MakeCompound, many, CMD, Key::E),
+                edit_key("Release", E::ReleaseCompound, any, cmd_shift(), Key::E),
+            ],
+        ),
+        SEP,
         sub(
             "Replicate",
             vec![
@@ -673,21 +887,6 @@ fn object(app: &StencilApp) -> Vec<MenuEntry<A>> {
             ],
         ),
         sub(
-            "Transform",
-            vec![
-                item("Move…", A::ShowPanel(P::Transform)).into(),
-                item("Scale…", A::ShowPanel(P::Transform)).into(),
-                item("Rotate…", A::ShowPanel(P::Transform)).into(),
-                item("Shear…", A::ShowPanel(P::Transform)).into(),
-                SEP,
-                item("Transform Again", A::TransformAgain)
-                    .shortcut(kbd(cmd_shift(), Key::D))
-                    .enabled(any)
-                    .into(),
-                item("Transform Each…", A::ShowPanel(P::Transform)).into(),
-            ],
-        ),
-        sub(
             "Modify",
             vec![
                 item("Weld", A::Pathfinder(BooleanOperation::Union))
@@ -720,15 +919,6 @@ fn object(app: &StencilApp) -> Vec<MenuEntry<A>> {
                     .into(),
             ],
         ),
-        SEP,
-        item("Group", A::Group)
-            .shortcut(kbd(CMD, Key::G))
-            .enabled(many)
-            .into(),
-        item("Ungroup", A::Ungroup)
-            .shortcut(kbd(cmd_shift(), Key::G))
-            .enabled(any)
-            .into(),
         when(
             if app.selection_attached() {
                 "Detach"
@@ -737,33 +927,6 @@ fn object(app: &StencilApp) -> Vec<MenuEntry<A>> {
             },
             A::ToggleAttach,
             if app.selection_attached() { any } else { many },
-        ),
-        edit_key("Lock", E::Lock, any, CMD, Key::Num2),
-        edit_key("Unlock All", E::UnlockAll, true, cmd_alt(), Key::Num2),
-        edit_key("Hide", E::Hide, any, CMD, Key::Num3),
-        edit_key("Show All", E::ShowAll, true, cmd_alt(), Key::Num3),
-        SEP,
-        edit("Convert to Path", E::ToPath, any),
-        edit_key("Make Compound Path", E::MakeCompound, many, CMD, Key::E),
-        edit_key(
-            "Release Compound Path",
-            E::ReleaseCompound,
-            any,
-            cmd_shift(),
-            Key::E,
-        ),
-        sub(
-            "Clipping Mask",
-            vec![
-                item("Make", A::ClipMake)
-                    .shortcut(kbd(CMD, Key::Num7))
-                    .enabled(app.selected_shapes.len() >= 2)
-                    .into(),
-                item("Release", A::ClipRelease)
-                    .shortcut(kbd(cmd_alt(), Key::Num7))
-                    .enabled(any)
-                    .into(),
-            ],
         ),
         sub(
             "Combine (live)",
@@ -792,30 +955,6 @@ fn object(app: &StencilApp) -> Vec<MenuEntry<A>> {
                 when("Uncombine", A::Uncombine, app.selected_combine().is_some()),
             ],
         ),
-        edit_key("Simplify", E::Simplify, any, CMD, Key::J),
-        sub(
-            "Path",
-            vec![
-                edit_key("Join", E::Join, any, cmd_shift(), Key::J),
-                edit_key(
-                    "Average",
-                    E::Average(NodeAxis::Both),
-                    nodes,
-                    cmd_alt(),
-                    Key::J,
-                ),
-                edit("Break at Point", E::Break, nodes),
-                edit("Close Path", E::Close, any),
-                edit("Merge Points", E::MergeNodes, nodes),
-                edit("Delete Points", E::DeleteNodes, nodes),
-                SEP,
-                edit("Offset Path…", E::Offset { internal: false }, true),
-                edit("Outline Stroke", E::OutlineStroke, any),
-                SEP,
-                item("Point Editing Panel…", A::ShowPanel(P::Points)).into(),
-            ],
-        ),
-        edit("Expand", E::ToPath, any),
         item("Contour…", A::ShowPanel(P::Contour)).into(),
         when("Flatten", A::Flatten, any),
     ]
@@ -828,32 +967,65 @@ fn type_menu(app: &StencilApp) -> Vec<MenuEntry<A>> {
             "Font",
             vec![item("System Fonts…", A::ShowPanel(P::TextStyle)).into()],
         ),
+        todo("Recent Fonts"),
         sub(
             "Size",
             vec![item("Custom…", A::ShowPanel(P::TextStyle)).into()],
         ),
-        item("Character", A::ShowPanel(P::TextStyle))
-            .shortcut(kbd(CMD, Key::T))
-            .into(),
-        item("Paragraph", A::ShowPanel(P::TextStyle))
-            .shortcut(kbd(cmd_alt(), Key::T))
-            .into(),
-        item("Glyphs", A::ShowPanel(P::Glyphs)).into(),
+        todo("Bold"),
+        todo("Italic"),
         SEP,
-        item("Place Lettering…", A::PlaceText)
-            .shortcut(kbd(NONE, Key::T))
-            .into(),
-        item("Edit Selected Text…", A::EditText).into(),
+        item("Glyphs", A::ShowPanel(P::Glyphs)).into(),
+        sub(
+            "Insert Special Character",
+            vec![
+                todo("Copyright Symbol"),
+                todo("Registered Trademark Symbol"),
+                todo("Bullet"),
+            ],
+        ),
+        sub(
+            "Insert Whitespace Character",
+            vec![
+                todo("Em Space"),
+                todo("En Space"),
+                todo("Nonbreaking Space"),
+            ],
+        ),
+        SEP,
         when(
             "Type on a Path",
             A::TypeOnPath,
             text && app.selected_shapes.len() >= 2,
         ),
         when("Curve Text…", A::CurveText, text),
+        item("Find Font…", A::ShowPanel(P::TextStyle)).into(),
+        sub(
+            "Change Case",
+            vec![
+                todo("UPPERCASE"),
+                todo("lowercase"),
+                todo("Title Case"),
+                todo("Sentence case"),
+            ],
+        ),
+        todo("Smart Punctuation…"),
+        SEP,
         when("Create Outlines", A::TextToOutlines, text),
         when("Ungroup to Letters", A::TextUngroupLetters, text),
+        todo("Scale Text Attributes"),
+        todo("Show Hidden Characters"),
         SEP,
-        item("Find Font…", A::ShowPanel(P::TextStyle)).into(),
+        item("Character", A::ShowPanel(P::TextStyle))
+            .shortcut(kbd(CMD, Key::T))
+            .into(),
+        item("Paragraph", A::ShowPanel(P::TextStyle))
+            .shortcut(kbd(cmd_alt(), Key::T))
+            .into(),
+        item("Place Lettering…", A::PlaceText)
+            .shortcut(kbd(NONE, Key::T))
+            .into(),
+        item("Edit Selected Text…", A::EditText).into(),
         item("Spelling…", A::CheckSpelling)
             .shortcut(kbd(NONE, Key::F7))
             .into(),
@@ -868,19 +1040,10 @@ fn select(app: &StencilApp) -> Vec<MenuEntry<A>> {
             .shortcut(kbd(cmd_shift(), Key::A))
             .enabled(any)
             .into(),
-        item("Inverse", A::SelectInverse).into(),
-        item("Select by Color…", A::ShowPanel(P::SelectByColor)).into(),
+        todo("Reselect"),
         SEP,
-        sub(
-            "Same",
-            vec![
-                when("Operation (Cut / Engrave)", A::SelectSameStyle, any),
-                when("Layer", A::SelectSameLayer, any),
-                edit("Fill Color", E::SelectSameFill, any),
-                edit("Stroke Color", E::SelectSameStroke, any),
-                todo("Stroke Weight"),
-            ],
-        ),
+        item("Inverse", A::SelectInverse).into(),
+        SEP,
         when(
             "Next Object Above",
             A::SelectNextObject { above: true },
@@ -892,7 +1055,42 @@ fn select(app: &StencilApp) -> Vec<MenuEntry<A>> {
             any,
         ),
         SEP,
+        sub(
+            "Same",
+            vec![
+                todo("Appearance"),
+                todo("Fill & Stroke"),
+                edit("Fill Color", E::SelectSameFill, any),
+                todo("Opacity"),
+                edit("Stroke Color", E::SelectSameStroke, any),
+                todo("Stroke Weight"),
+                todo("Graphic Style"),
+                todo("Shape"),
+                SEP,
+                todo("Font Family"),
+                todo("Font Family & Style"),
+                todo("Font Family, Style & Size"),
+                todo("Font Size"),
+                todo("Text Fill Color"),
+                todo("Text Stroke Color"),
+                SEP,
+                when("Operation (Cut / Engrave)", A::SelectSameStyle, any),
+            ],
+        ),
+        sub(
+            "Object",
+            vec![
+                when("All on Same Layers", A::SelectSameLayer, any),
+                todo("Clipping Masks"),
+                todo("Stray Points"),
+                todo("Open Paths"),
+                todo("All Text Objects"),
+            ],
+        ),
+        item("Select by Color…", A::ShowPanel(P::SelectByColor)).into(),
+        SEP,
         item("Save Selection…", A::ShowPanel(P::Selections)).into(),
+        todo("Update Selection"),
         item("Edit Selection…", A::ShowPanel(P::Selections)).into(),
     ]
 }
@@ -906,38 +1104,18 @@ fn effect(app: &StencilApp) -> Vec<MenuEntry<A>> {
     use crate::effects::EffectMenu as M;
     let any = !app.selected_shapes.is_empty();
     vec![
-        item("Offset…", A::Edit(E::Offset { internal: false })).into(),
-        item("Internal Offset…", A::Edit(E::Offset { internal: true })).into(),
-        item("Kerf Compensation…", A::ToggleKerfPreview).into(),
-        eff("Bridges…", M::Bridges),
-        eff("Weed Lines and Border…", M::WeedLines),
+        item("Apply Last Effect", A::ApplyLastEffect).into(),
         SEP,
-        item("Trace Image…", A::ShowPanel(P::Trace)).into(),
-        eff("Remove Background…", M::RemoveBackground),
-        item("Erase…", A::ShowPanel(P::EraseColour)).into(),
-        eff("Image Effects…", M::ImageEffects),
-        eff("Reduce Colours…", M::ReduceColours),
-        eff("Despeckle…", M::Despeckle),
-        eff("Smooth…", M::Smooth),
-        SEP,
-        eff("Sketch Fill…", M::SketchFill),
-        eff("Stipple…", M::Stipple),
-        eff("Emboss / Deboss Patterns…", M::EmbossPattern),
-        eff("Rhinestone…", M::Rhinestone),
-        eff("Leather Punch…", M::LeatherPunch),
-        eff("Release Effects", M::ReleaseEffects),
         sub(
-            "Warp",
+            "Path",
             vec![
-                eff("Arc", M::WarpArc),
-                eff("Flag", M::WarpFlag),
-                eff("Bulge", M::WarpBulge),
-                eff("Perspective…", M::WarpPerspective),
-                eff("Conical…", M::WarpConical),
+                item("Offset…", A::Edit(E::Offset { internal: false })).into(),
+                item("Internal Offset…", A::Edit(E::Offset { internal: true })).into(),
+                eff("Smooth…", M::Smooth),
             ],
         ),
         sub(
-            "Distort",
+            "Distort & Transform",
             vec![
                 item("Shear…", A::ShowPanel(P::Transform)).into(),
                 when(
@@ -958,11 +1136,40 @@ fn effect(app: &StencilApp) -> Vec<MenuEntry<A>> {
                 ),
             ],
         ),
+        sub(
+            "Warp",
+            vec![
+                eff("Arc", M::WarpArc),
+                eff("Flag", M::WarpFlag),
+                eff("Bulge", M::WarpBulge),
+                eff("Perspective…", M::WarpPerspective),
+                eff("Conical…", M::WarpConical),
+            ],
+        ),
+        sub(
+            "Raster Effects",
+            vec![
+                eff("Image Effects…", M::ImageEffects),
+                eff("Reduce Colours…", M::ReduceColours),
+                eff("Despeckle…", M::Despeckle),
+                eff("Remove Background…", M::RemoveBackground),
+                item("Erase…", A::ShowPanel(P::EraseColour)).into(),
+            ],
+        ),
+        item("Trace Image…", A::ShowPanel(P::Trace)).into(),
+        SEP,
+        item("Kerf Compensation…", A::ToggleKerfPreview).into(),
+        eff("Bridges…", M::Bridges),
+        eff("Weed Lines and Border…", M::WeedLines),
+        eff("Sketch Fill…", M::SketchFill),
+        eff("Stipple…", M::Stipple),
+        eff("Emboss / Deboss Patterns…", M::EmbossPattern),
+        eff("Rhinestone…", M::Rhinestone),
+        eff("Leather Punch…", M::LeatherPunch),
+        eff("Release Effects", M::ReleaseEffects),
         eff("Lattice…", M::Lattice),
         eff("Pop-up Card…", M::PopupCard),
         eff("Puzzle…", M::Puzzle),
-        SEP,
-        item("Apply Last Effect", A::ApplyLastEffect).into(),
     ]
 }
 
@@ -971,41 +1178,51 @@ const ZOOM_PRESETS: [u16; 8] = [25, 33, 50, 75, 100, 150, 200, 400];
 
 fn view(app: &StencilApp) -> Vec<MenuEntry<A>> {
     vec![
+        item("Outline", A::ToggleOutlineView)
+            .check(app.prefs.outline_view)
+            .into(),
+        todo("Pixel Preview"),
+        todo("Trim View"),
+        todo("Presentation Mode"),
         sub(
-            "Zoom",
-            vec![
-                item("Zoom In", A::ZoomIn)
-                    .shortcut(kbd(CMD, Key::Plus))
-                    .into(),
-                item("Zoom Out", A::ZoomOut)
-                    .shortcut(kbd(CMD, Key::Minus))
-                    .into(),
-                item("Fit to Page", A::FitView)
-                    .shortcut(kbd(NONE, Key::F))
-                    .into(),
-                item("Center Page", A::CenterView)
-                    .shortcut(kbd(NONE, Key::C))
-                    .into(),
-                item("Actual Size", A::ActualSize)
-                    .shortcut(kbd(CMD, Key::Num1))
-                    .into(),
-                item("Zoom to Selection", A::ZoomSelection)
-                    .shortcut(kbd(cmd_alt(), Key::Num0))
-                    .enabled(!app.selected_shapes.is_empty())
-                    .into(),
-                SEP,
-            ]
-            .into_iter()
-            .chain(ZOOM_PRESETS.iter().map(|&percent| {
-                let current = (app.view.zoom * 100.0).round() as i64 == i64::from(percent);
-                item(&format!("{percent}%"), A::ZoomPercent(percent))
-                    .radio(current)
-                    .into()
-            }))
-            .collect(),
+            "Screen Mode",
+            vec![todo("Normal Screen Mode"), todo("Full Screen Mode")],
         ),
+        SEP,
+        item("Zoom In", A::ZoomIn)
+            .shortcut(kbd(CMD, Key::Plus))
+            .into(),
+        item("Zoom Out", A::ZoomOut)
+            .shortcut(kbd(CMD, Key::Minus))
+            .into(),
+        item("Fit Page in Window", A::FitView)
+            .shortcut(kbd(NONE, Key::F))
+            .into(),
+        item("Actual Size", A::ActualSize)
+            .shortcut(kbd(CMD, Key::Num1))
+            .into(),
+        item("Zoom to Selection", A::ZoomSelection)
+            .shortcut(kbd(cmd_alt(), Key::Num0))
+            .enabled(!app.selected_shapes.is_empty())
+            .into(),
+        item("Center Page", A::CenterView)
+            .shortcut(kbd(NONE, Key::C))
+            .into(),
         sub(
-            "Rotate Page",
+            "Zoom Presets",
+            ZOOM_PRESETS
+                .iter()
+                .map(|&percent| {
+                    let current = (app.view.zoom * 100.0).round() as i64 == i64::from(percent);
+                    item(&format!("{percent}%"), A::ZoomPercent(percent))
+                        .radio(current)
+                        .into()
+                })
+                .collect(),
+        ),
+        SEP,
+        sub(
+            "Rotate View",
             (0..4u8)
                 .map(|turns| {
                     item(&format!("{}°", u16::from(turns) * 90), A::RotateView(turns))
@@ -1014,31 +1231,17 @@ fn view(app: &StencilApp) -> Vec<MenuEntry<A>> {
                 })
                 .collect(),
         ),
+        item("Reset Rotate View", A::RotateView(0)).into(),
         SEP,
-        item("Grid Options…", A::ShowPanel(P::PageSetup)).into(),
-        item("Show Grid", A::ToggleGrid)
-            .shortcut(kbd(CMD, Key::Quote))
-            .check(app.prefs.show_grid)
-            .into(),
-        item("Snap to Grid", A::ToggleSnapGrid)
-            .shortcut(kbd(cmd_shift(), Key::Quote))
-            .check(app.engine.doc.snap.grid)
-            .into(),
-        item("Smart Snapping", A::ToggleSmartSnapping)
-            .check(app.engine.doc.snap.objects)
-            .into(),
-        item("Smart Guides", A::ToggleSmartGuides)
-            .shortcut(kbd(CMD, Key::U))
-            .check(app.prefs.smart_guides)
-            .into(),
-        item("Snap to Point", A::ToggleSnapPoint)
-            .shortcut(kbd(cmd_alt(), Key::Quote))
-            .check(app.engine.doc.snap.points)
-            .into(),
-        item("Rulers", A::ToggleRulers)
-            .shortcut(kbd(cmd_shift(), Key::R))
-            .check(app.prefs.show_rulers)
-            .into(),
+        sub(
+            "Rulers",
+            vec![
+                item("Show Rulers", A::ToggleRulers)
+                    .shortcut(kbd(cmd_shift(), Key::R))
+                    .check(app.prefs.show_rulers)
+                    .into(),
+            ],
+        ),
         sub(
             "Guides",
             vec![
@@ -1064,10 +1267,27 @@ fn view(app: &StencilApp) -> Vec<MenuEntry<A>> {
                     .into(),
             ],
         ),
-        SEP,
-        item("Outline View", A::ToggleOutlineView)
-            .check(app.prefs.outline_view)
+        item("Smart Guides", A::ToggleSmartGuides)
+            .shortcut(kbd(CMD, Key::U))
+            .check(app.prefs.smart_guides)
             .into(),
+        item("Show Grid", A::ToggleGrid)
+            .shortcut(kbd(CMD, Key::Quote))
+            .check(app.prefs.show_grid)
+            .into(),
+        item("Snap to Grid", A::ToggleSnapGrid)
+            .shortcut(kbd(cmd_shift(), Key::Quote))
+            .check(app.engine.doc.snap.grid)
+            .into(),
+        item("Snap to Point", A::ToggleSnapPoint)
+            .shortcut(kbd(cmd_alt(), Key::Quote))
+            .check(app.engine.doc.snap.points)
+            .into(),
+        item("Smart Snapping", A::ToggleSmartSnapping)
+            .check(app.engine.doc.snap.objects)
+            .into(),
+        SEP,
+        item("Grid Options…", A::ShowPanel(P::PageSetup)).into(),
         item("Show Print Border", A::TogglePrintBorder)
             .shortcut(kbd(cmd_shift(), Key::P))
             .check(app.prefs.show_print_border)
@@ -1097,52 +1317,83 @@ fn view(app: &StencilApp) -> Vec<MenuEntry<A>> {
 fn panels(app: &StencilApp) -> Vec<MenuEntry<A>> {
     use crate::effects::EffectMenu as M;
     use stencilcraft_ui_egui::ColorTheme;
-    vec![
+    let mut rows = vec![
+        sub(
+            "Workspace",
+            vec![
+                item("Reset Workspace", A::ResetWorkspace).into(),
+                item("Starter Mode", A::ToggleStarterMode)
+                    .check(app.prefs.starter_mode)
+                    .into(),
+                sub(
+                    "Theme",
+                    vec![
+                        item("Dark", A::SetTheme(ColorTheme::Dark))
+                            .radio(app.theme == ColorTheme::Dark)
+                            .into(),
+                        item("Light", A::SetTheme(ColorTheme::Light))
+                            .radio(app.theme == ColorTheme::Light)
+                            .into(),
+                    ],
+                ),
+            ],
+        ),
+        SEP,
+        item("Tools", A::ShowPanel(crate::WorkspacePanel::Tools)).into(),
+        SEP,
+        item("Actions", A::ShowPanel(P::Actions)).into(),
+        item("Align", A::ShowPanel(P::Transform)).into(),
+        item("Color", A::ShowPanel(P::FillColor)).into(),
+        item("Graphic Styles", A::ShowPanel(P::GraphicStyles)).into(),
+        item("History", A::ShowPanel(P::History)).into(),
+        item("Image Trace", A::ShowPanel(P::Trace)).into(),
+        item("Layers", A::ShowPanel(crate::WorkspacePanel::Layers)).into(),
+        item("Libraries", A::ShowPanel(P::Library)).into(),
+        item("Pathfinder", A::ShowPanel(P::Modify)).into(),
+        item("Properties", A::ShowPanel(crate::WorkspacePanel::Inspector)).into(),
+        item("Stroke", A::ShowPanel(P::LineStyle)).into(),
+        item("Swatches", A::ShowPanel(P::FillColor)).into(),
+        item("Transform", A::ShowPanel(P::Transform)).into(),
+        sub(
+            "Type",
+            vec![
+                item("Character", A::ShowPanel(P::TextStyle)).into(),
+                item("Glyphs", A::ShowPanel(P::Glyphs)).into(),
+                item("Paragraph", A::ShowPanel(P::TextStyle)).into(),
+            ],
+        ),
+        SEP,
         item("Page Setup", A::ShowPanel(P::PageSetup)).into(),
         item("PixScan", A::ShowPanel(P::PixScan)).into(),
-        item("Fill Color", A::ShowPanel(P::FillColor)).into(),
-        item("Line Style", A::ShowPanel(P::LineStyle)).into(),
         item("Select by Color", A::ShowPanel(P::SelectByColor)).into(),
-        item("Trace", A::ShowPanel(P::Trace)).into(),
         eff("Image Effects", M::ImageEffects),
         item("Text Style", A::ShowPanel(P::TextStyle)).into(),
         item("Spelling", A::CheckSpelling).into(),
-        item("Transform", A::ShowPanel(P::Transform)).into(),
         item("Replicate", A::ShowPanel(P::Replicate)).into(),
-        item("Modify", A::ShowPanel(P::Modify)).into(),
         item("Offset", A::ShowPanel(P::Offset)).into(),
         eff("Pop up", M::PopupCard),
         eff("Sketch", M::SketchFill),
         eff("Specialty", M::Rhinestone),
         item("Print & Cut", A::ShowPanel(P::PrintCut)).into(),
         item("Point Editing", A::ShowPanel(P::Points)).into(),
-        item("Layers", A::ShowPanel(crate::WorkspacePanel::Layers)).into(),
-        SEP,
-        item("Properties", A::ShowPanel(crate::WorkspacePanel::Inspector)).into(),
-        item("Tools", A::ShowPanel(crate::WorkspacePanel::Tools)).into(),
-        item("Swatches", A::ShowPanel(P::FillColor)).into(),
         item("Recolor Artwork", A::ShowPanel(P::SelectByColor)).into(),
-        item("Graphic Styles", A::ShowPanel(P::GraphicStyles)).into(),
-        item("Actions", A::ShowPanel(P::Actions)).into(),
         item("Templates", A::ShowPanel(P::Templates)).into(),
-        item("Libraries", A::ShowPanel(P::Library)).into(),
-        SEP,
-        item("Reset Panels to Default", A::ResetWorkspace).into(),
-        item("Starter Mode", A::ToggleStarterMode)
-            .check(app.prefs.starter_mode)
-            .into(),
-        sub(
-            "Theme",
-            vec![
-                item("Dark", A::SetTheme(ColorTheme::Dark))
-                    .radio(app.theme == ColorTheme::Dark)
-                    .into(),
-                item("Light", A::SetTheme(ColorTheme::Light))
-                    .radio(app.theme == ColorTheme::Light)
-                    .into(),
-            ],
-        ),
-    ]
+        item("Contour", A::ShowPanel(P::Contour)).into(),
+        item("Distort", A::ShowPanel(P::Distort)).into(),
+        item("Erase Color", A::ShowPanel(P::EraseColour)).into(),
+        item("Selections", A::ShowPanel(P::Selections)).into(),
+    ];
+    let tabs = app.menu_tabs();
+    if !tabs.is_empty() {
+        rows.push(SEP);
+        rows.extend(tabs.into_iter().map(|(id, name, active)| {
+            item(&name, A::ActivateTab(id))
+                .literal()
+                .radio(active)
+                .into()
+        }));
+    }
+    rows
 }
 
 /// A Machine › Send Mode radio item.
@@ -1269,7 +1520,7 @@ mod tests {
         }
         assert!(
             ampersands >= 2,
-            "Print & Cut is in Panels and File › Export"
+            "Print & Cut is in Window and File › Export"
         );
     }
 
@@ -1280,9 +1531,41 @@ mod tests {
         assert_eq!(
             names,
             [
-                "File", "Edit", "Object", "Type", "Select", "Effect", "View", "Panels", "Machine",
+                "File", "Edit", "Object", "Type", "Select", "Effect", "View", "Window", "Machine",
                 "Help"
             ]
+        );
+    }
+
+    #[test]
+    fn window_menu_switches_documents_by_stable_id() {
+        let mut app = StencilApp::new(None);
+        let first = app.menu_tabs()[0].0;
+        assert!(app.open_blank_tab());
+        let second = app
+            .menu_tabs()
+            .into_iter()
+            .find(|(_, _, active)| *active)
+            .unwrap()
+            .0;
+        assert_ne!(first, second);
+        let mut items = Vec::new();
+        walk(&panels(&app), &mut items);
+        assert!(
+            items
+                .iter()
+                .any(|(_, enabled, action)| *enabled && *action == A::ActivateTab(first))
+        );
+        app.handle_menu_action(A::ActivateTab(first));
+        assert!(
+            app.menu_tabs()
+                .iter()
+                .any(|(id, _, active)| *id == first && *active)
+        );
+        assert!(
+            app.menu_tabs()
+                .iter()
+                .any(|(id, _, active)| *id == second && !*active)
         );
     }
 
@@ -1299,13 +1582,7 @@ mod tests {
                 assert!(!enabled, "{label} is planned but enabled");
             }
         }
-        for wanted in [
-            "Weld",
-            "Paste in Front",
-            "Make Compound Path",
-            "Send…",
-            "Inverse",
-        ] {
+        for wanted in ["Weld", "Paste in Front", "Make", "Send…", "Inverse"] {
             assert!(items.iter().any(|(l, ..)| l == wanted), "missing {wanted}");
         }
         // Items whose engine commands exist now dispatch them instead of the placeholder.
@@ -1316,14 +1593,14 @@ mod tests {
             "Row of Four",
             "Column of Three",
             "Mirror Above",
-            "Lock",
+            "Selection",
             "Unlock All",
-            "Hide",
+            "Selection",
             "Show All",
-            "Convert to Path",
-            "Make Compound Path",
-            "Release Compound Path",
-            "Simplify",
+            "Expand Shape",
+            "Make",
+            "Release",
+            "Simplify…",
             "Join",
             "Break at Point",
             "Offset Path…",
@@ -1372,6 +1649,7 @@ mod tests {
     fn literal_document_and_layer_names_bypass_translation() {
         let mut app = StencilApp::new(None);
         app.recent_files = vec!["/tmp/Cut".to_owned(), "/tmp/Print & Cut".to_owned()];
+        app.doc_title = "Cut".to_owned();
         app.run_command(stencilcraft_engine::Command::LayerAdd {
             name: "Cut".to_owned(),
             operation: None,
@@ -1409,6 +1687,11 @@ mod tests {
             .find(|item| matches!(item.command(), Some(A::SendToLayer(_)) if item.label() == "Cut"))
             .expect("Send to Layer item for layer named Cut");
         assert_eq!(send_to_cut_layer.shown_label(), "Cut");
+        let document_tab = items
+            .iter()
+            .find(|item| matches!(item.command(), Some(A::ActivateTab(_))))
+            .expect("active document menu item");
+        assert_eq!(document_tab.shown_label(), "Cut");
 
         crate::i18n::set_current(previous);
     }

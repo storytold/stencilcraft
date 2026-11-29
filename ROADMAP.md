@@ -366,3 +366,5 @@ Completed items should be marked here only when behavior is usable end-to-end.
   the preview renders.
 
 - 2026-11-15: advanced the shared format pin to consume craft-libs #1206 bounded DXF SPLINE paths. Existing full-entity and joined-line assertions remain unchanged; hosted validation pending.
+
+- 2026-11-29 — native macOS menu bar uses the existing StencilCraft menu actions through shared `craft-menu`; state and shortcuts sync with editor focus, with the integrated window bar kept as fallback. Hosted validation pending.

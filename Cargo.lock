@@ -1420,6 +1420,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-menu"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=fdef1e0e7df4129ba35f442f0a3889350c56e1e4#fdef1e0e7df4129ba35f442f0a3889350c56e1e4"
+dependencies = [
+ "craft-behavior",
+ "craft-host",
+ "craft-i18n",
+ "craft-keymap",
+ "craft-quit",
+ "craft-theme",
+ "craft-ui",
+ "craft-window",
+ "egui",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "craft-metadata"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=fdef1e0e7df4129ba35f442f0a3889350c56e1e4#fdef1e0e7df4129ba35f442f0a3889350c56e1e4"
@@ -1502,6 +1520,7 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=fdef1e0e7df4129ba35f442f0a3889350c56e1e4#fdef1e0e7df4129ba35f442f0a3889350c56e1e4"
 dependencies = [
  "dispatch2",
+ "egui",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "wasm-bindgen",
@@ -6056,6 +6075,7 @@ dependencies = [
  "craft-i18n",
  "craft-jsonrpc",
  "craft-keymap",
+ "craft-menu",
  "craft-raster-codecs",
  "craft-settings",
  "craft-text",

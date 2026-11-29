@@ -277,6 +277,21 @@ impl StencilApp {
         self.tabs.entries.retain(|e| e.id != id);
     }
 
+    /// Window menu document entries, using the same titles as the tab strip.
+    pub(crate) fn menu_tabs(&self) -> Vec<(u64, String, bool)> {
+        self.tabs
+            .entries
+            .iter()
+            .map(|e| {
+                let name = match &e.slot {
+                    Some(s) => tab_name(s.open_path.as_deref(), &s.doc_title),
+                    None => tab_name(self.open_path.as_deref(), &self.doc_title),
+                };
+                (e.id, name, e.id == self.tabs.active)
+            })
+            .collect()
+    }
+
     /// The tab strip above the design area, and the discard question of a closing tab.
     pub fn tab_strip(&mut self, ui: &mut egui::Ui) {
         let active = self.tabs.active;

@@ -2306,7 +2306,9 @@ mod tests {
             let mesh = mat_feed_arrow(&view, &backdrop, egui::Color32::WHITE);
             let shared = mesh
                 .indices
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .filter(|tri| tri.contains(&2) && tri.contains(&5))
                 .count();
             assert_eq!(

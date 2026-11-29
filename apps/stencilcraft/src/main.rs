@@ -279,8 +279,7 @@ impl Settings for UserPrefs {
 }
 
 /// An arrow key pressed alone or with Shift: unit direction `(dx, dy)` in screen axes and whether
-/// Shift was held. Used to nudge selected shapes (2 px / 16 px) or pan the canvas (40 px / 160 px)
-/// when nothing is selected.
+/// Shift was held.
 fn arrow_step(ctx: &egui::Context) -> Option<(f64, f64, bool)> {
     ctx.input_mut(|input| {
         for (key, dx, dy) in [
@@ -2744,6 +2743,18 @@ impl StencilApp {
         self.view.pan_mm += egui::vec2(dx_px / zoom, dy_px / zoom);
     }
 
+    /// Applies an arrow-key step in screen axes: pans the canvas when nothing is selected, or
+    /// nudges the selected shapes otherwise.
+    fn apply_arrow_step(&mut self, dx: f64, dy: f64, shift: bool) {
+        if self.selected_shapes.is_empty() {
+            let step = if shift { 160.0 } else { 40.0 };
+            self.pan_canvas_by_px(dx as f32 * step, dy as f32 * step);
+        } else {
+            let step = if shift { 16.0 } else { 2.0 };
+            self.nudge_selection(dx * step, dy * step);
+        }
+    }
+
     /// Move the dragged selection so its bounds sit `total_screen` from where the drag
     /// began, snapped by `snap.point` (grid, guides, objects, spacing, points as the
     /// document's snap settings say). The snap's lines become the smart guides.
@@ -3698,13 +3709,7 @@ impl StencilApp {
         } else if let Some((dx, dy, shift)) =
             (!self.editing_points()).then(|| arrow_step(ctx)).flatten()
         {
-            if self.selected_shapes.is_empty() {
-                let step = if shift { 160.0 } else { 40.0 };
-                self.pan_canvas_by_px(dx as f32 * step, dy as f32 * step);
-            } else {
-                let step = if shift { 16.0 } else { 2.0 };
-                self.nudge_selection(dx * step, dy * step);
-            }
+            self.apply_arrow_step(dx, dy, shift);
         } else if let Some(side) = ctx.input_mut(|input| {
             [
                 (egui::Key::ArrowLeft, panels::ScreenSide::Left),
@@ -5468,28 +5473,41 @@ impl StencilApp {
             inspector = inspector.kind(kind);
         }
         let _ = inspector.show(ui, |ui, _| {
+            // `Inspector` uses `Pad::None` for its body while its header uses `Pad::Regular`.
+            // Inset the scrolled body with the same `space.pad.regular` token so text and
+            // sections never sit flush against the panel edge.
+            let pad = {
+                let env = craft_ui::runtime::env::Env::of(ui);
+                let style = craft_ui::style::StyleCx::of_env(ui.ctx(), &env);
+                style.tokens.space.pad.regular.round() as i8
+            };
             // The Send settings are long; they scroll when the dock is short.
             egui::ScrollArea::vertical()
                 .id_salt("stencilcraft-inspector-scroll")
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    if self.send_mode {
-                        let _ =
-                            Text::new("Review your material and machine settings before cutting.")
+                    egui::Frame::NONE
+                        .inner_margin(egui::Margin::symmetric(pad, pad))
+                        .show(ui, |ui| {
+                            if self.send_mode {
+                                let _ = Text::new(
+                                    "Review your material and machine settings before cutting.",
+                                )
                                 .role(TypeRole::Caption)
                                 .shade(Shade::Muted)
                                 .show(ui);
-                        self.send_tab(ui);
-                        if Button::new("← Back to canvas")
-                            .id_salt("send-back")
-                            .show(ui)
-                            .clicked()
-                        {
-                            self.send_mode = false;
-                        }
-                    } else {
-                        self.inspector(ui);
-                    }
+                                self.send_tab(ui);
+                                if Button::new("← Back to canvas")
+                                    .id_salt("send-back")
+                                    .show(ui)
+                                    .clicked()
+                                {
+                                    self.send_mode = false;
+                                }
+                            } else {
+                                self.inspector(ui);
+                            }
+                        });
                 });
         });
     }
@@ -6547,7 +6565,9 @@ impl StencilApp {
             });
         use craft_behavior::geometry::quad::{BoxAllow, BoxPart, BoxRules, BoxState, ScaleRule};
         use craft_draw::ui::pen::PenEvent;
-        use craft_ui::canvas::{Canvas, CanvasScrollbars, RulerText, Rulers, ToolHost, tool_pass};
+        use craft_ui::canvas::{
+            Canvas, CanvasScrollbars, RulerText, Rulers, ToolHost, canvas_space, tool_pass,
+        };
         use craft_ui::canvas_controls::Guides;
         use craft_ui::contract::ShowContainer as _;
         use craft_ui::runtime::env::UnitKind;
@@ -7163,6 +7183,21 @@ impl StencilApp {
                 }
             } else {
                 self.box_preview = None;
+            }
+            // The framework `Canvas` routes plain and Shift+Arrow keys as canvas/window nudges
+            // rather than leaving them in egui's raw input. Take any nudge left untaken by the
+            // overlays above (guides, node editor, selection box) to pan or nudge the selection.
+            if !self.editing_points()
+                && !self.send_mode
+                && !ui.ctx().text_edit_focused()
+                && let Some((dir, mods)) =
+                    canvas_space(&body.env).and_then(|space| space.take_nudge(ui.ctx()))
+                && !mods.cmd
+                && !mods.ctrl
+                && !mods.alt
+            {
+                self.apply_arrow_step(f64::from(dir.x), f64::from(dir.y), mods.shift);
+                ui.ctx().request_repaint();
             }
             Some((response, overlay_claimed))
         });
@@ -9611,6 +9646,86 @@ mod tests {
             1,
             "Cut removes the pasted copy"
         );
+    }
+
+    #[test]
+    fn arrow_keys_pan_and_nudge_through_framework_runtime() {
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx).expect("install runtime");
+        let mut app = StencilApp::new(None);
+        app.home.shown = false;
+        app.run_command(Command::ShapeAddRect {
+            x: 10.0,
+            y: 10.0,
+            width: 20.0,
+            height: 10.0,
+        });
+        let screen_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let send_key = |app: &mut StencilApp, key: Option<(egui::Key, egui::Modifiers)>| {
+            crate::framework::before_input(&ctx, app.theme);
+            let events = key
+                .into_iter()
+                .map(|(k, modifiers)| egui::Event::Key {
+                    key: k,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                })
+                .collect();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen_rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    app.handle_keyboard_shortcuts(ui.ctx());
+                    app.canvas_body(ui);
+                },
+            );
+            output.textures_delta.clear();
+        };
+        // Register the framework `Canvas` on pass 1 before sending keys.
+        send_key(&mut app, None);
+
+        // With nothing selected, arrow keys routed via `CanvasSpace::take_nudge` pan the canvas.
+        app.set_selection([]);
+        let pan0 = app.view.pan_mm;
+        let zoom = app.view.zoom;
+        send_key(
+            &mut app,
+            Some((egui::Key::ArrowRight, egui::Modifiers::NONE)),
+        );
+        assert!(
+            (app.view.pan_mm.x - (pan0.x + 40.0 / zoom)).abs() < 1e-5,
+            "ArrowRight should pan right through craft-ui Canvas runtime"
+        );
+        send_key(
+            &mut app,
+            Some((egui::Key::ArrowDown, egui::Modifiers::SHIFT)),
+        );
+        assert!(
+            (app.view.pan_mm.y - (pan0.y + 160.0 / zoom)).abs() < 1e-5,
+            "Shift+ArrowDown should pan down through craft-ui Canvas runtime"
+        );
+
+        // With a shape selected, arrow keys nudge the selection instead of panning.
+        app.set_selection([1]);
+        // Render one pass so the selection box (`TransformBox`) is mounted, then press ArrowRight.
+        send_key(&mut app, None);
+        let pan_before = app.view.pan_mm;
+        let x0_before = app.engine.doc.get_shape(1).unwrap().bounds().unwrap().x0;
+        send_key(
+            &mut app,
+            Some((egui::Key::ArrowRight, egui::Modifiers::NONE)),
+        );
+        let x0_after = app.engine.doc.get_shape(1).unwrap().bounds().unwrap().x0;
+        assert!(
+            x0_after > x0_before,
+            "ArrowRight with a selection should nudge the shape right ({x0_before} -> {x0_after})"
+        );
+        assert_eq!(app.view.pan_mm, pan_before);
     }
 
     #[test]

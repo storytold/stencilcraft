@@ -4,6 +4,7 @@
 //! step's new shapes becoming the selection for the next.
 
 use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
+use craft_ui::display::Text;
 use craft_ui::sections::Panel;
 use craft_ui::text::TextField;
 use eframe::egui;
@@ -111,7 +112,7 @@ impl StencilApp {
                         start = button(ui, "Start Recording", true);
                     }
                     Some(steps) => {
-                        ui.label(format!("Recording… {steps} steps"));
+                        let _ = Text::new(format!("Recording… {steps} steps")).show(ui);
                         let _ = TextField::new("Action name", Bind::bound(&mut name))
                             .id_salt("action-name")
                             .show(ui);
@@ -124,7 +125,7 @@ impl StencilApp {
                 }
                 for (i, a) in actions.iter().enumerate() {
                     ui.horizontal(|ui| {
-                        ui.label(format!("{} ({} steps)", a.name, a.steps.len()));
+                        let _ = Text::new(format!("{} ({} steps)", a.name, a.steps.len())).show(ui);
                         if button(ui, "Play", recording.is_none()) {
                             play = Some(i);
                         }

@@ -4,7 +4,9 @@
 //! of designs (Silhouette's Library, without an account): list, search, open, and save the
 //! current design into it. File › Print opens the page as a PDF in the system viewer.
 
+use craft_theme::TypeRole;
 use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
+use craft_ui::display::{Divider, Text};
 use craft_ui::sections::Panel;
 use craft_ui::text::TextField;
 use eframe::egui;
@@ -352,10 +354,10 @@ impl StencilApp {
             .id_salt("stencilcraft-library-panel")
             .show(ui, |ui, _| {
                 if !recovered.is_empty() {
-                    ui.label("Recovered files");
+                    let _ = Text::new("Recovered files").role(TypeRole::Label).show(ui);
                     for (id, label) in &recovered {
                         ui.horizontal(|ui| {
-                            ui.label(label);
+                            let _ = Text::new(label.clone()).show(ui);
                             if button(ui, "Open", true) {
                                 open_recovered = Some(id.clone());
                             }
@@ -364,9 +366,9 @@ impl StencilApp {
                             }
                         });
                     }
-                    ui.separator();
+                    Divider::horizontal().show(ui);
                 }
-                ui.label("Library");
+                let _ = Text::new("Library").role(TypeRole::Label).show(ui);
                 if !has_library {
                     hint(ui, "No library folder on this system.");
                     return;
@@ -380,7 +382,7 @@ impl StencilApp {
                     hint(ui, "Favourites");
                     for item in &favourites {
                         ui.horizontal(|ui| {
-                            ui.label(item_title(item));
+                            let _ = Text::new(item_title(item)).show(ui);
                             if button(ui, "Open", !item.damaged) {
                                 open_item = Some(item.path.clone());
                             }
@@ -388,11 +390,13 @@ impl StencilApp {
                     }
                 }
                 ui.horizontal(|ui| {
-                    ui.label(if folder.is_empty() {
+                    let _ = Text::new(if folder.is_empty() {
                         "Library".to_string()
                     } else {
                         format!("Library / {folder}")
-                    });
+                    })
+                    .role(TypeRole::Label)
+                    .show(ui);
                     if !folder.is_empty() && button(ui, "Up", true) {
                         action = Some(LibraryAction::Up);
                     }
@@ -400,7 +404,7 @@ impl StencilApp {
                 for sub in &folders {
                     ui.horizontal(|ui| {
                         let name = sub.rsplit('/').next().unwrap_or(sub);
-                        ui.label(format!("{name}/"));
+                        let _ = Text::new(format!("{name}/")).show(ui);
                         if button(ui, "Open folder", true) {
                             action = Some(LibraryAction::Enter(sub.clone()));
                         }
@@ -411,7 +415,7 @@ impl StencilApp {
                 }
                 for item in &items {
                     ui.horizontal(|ui| {
-                        ui.label(item_title(item));
+                        let _ = Text::new(item_title(item)).show(ui);
                         if button(ui, "Open", !item.damaged) {
                             open_item = Some(item.path.clone());
                         }
@@ -438,11 +442,11 @@ impl StencilApp {
                     make_folder = button(ui, "New Folder", true);
                 });
                 if !bin.is_empty() {
-                    ui.separator();
+                    Divider::horizontal().show(ui);
                     hint(ui, &format!("Recycle Bin ({})", bin.len()));
                     for entry in &bin {
                         ui.horizontal(|ui| {
-                            ui.label(&entry.original);
+                            let _ = Text::new(entry.original.clone()).show(ui);
                             if button(ui, "Restore", true) {
                                 action = Some(LibraryAction::Restore(entry.name.clone()));
                             }
@@ -452,7 +456,7 @@ impl StencilApp {
                         action = Some(LibraryAction::EmptyBin);
                     }
                 }
-                ui.separator();
+                Divider::horizontal().show(ui);
                 let _ = TextField::new("Design name", Bind::bound(&mut save_name))
                     .id_salt("library-save-name")
                     .limit(120)

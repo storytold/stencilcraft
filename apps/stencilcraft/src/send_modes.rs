@@ -3,7 +3,13 @@
 //! pressure, speed and passes, and the cut runs the rows one after another, each with only its
 //! shapes.
 
+use craft_theme::{ControlSize, TypeRole};
+use craft_ui::buttons::Button;
+use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, Entry, Props as _, Show as _};
+use craft_ui::display::{Divider, Text};
+use craft_ui::pickers::Select;
+use craft_ui::text::TextField;
 use eframe::egui;
 use stencilcraft_doc::Document;
 
@@ -151,7 +157,7 @@ impl StencilApp {
     /// The Send mode chooser and, outside Standard, the rows with their settings.
     pub fn send_mode_ui(&mut self, ui: &mut egui::Ui) {
         let mut mode = self.send.mode;
-        ui.label("Send mode");
+        let _ = Text::new("Send mode").role(TypeRole::Label).show(ui);
         let entries = [
             Entry::new(SendMode::Standard, "Standard"),
             Entry::new(SendMode::LineColor, "Line Color"),
@@ -172,62 +178,88 @@ impl StencilApp {
             self.send.passes,
         );
         self.send.rows = rows_for(&self.engine.doc, mode, &self.send.rows, defaults);
+        let action_entries = [Entry::new(false, "Cut"), Entry::new(true, "Draw")];
         for row in &mut self.send.rows {
             ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut row.enabled, format!("{} ({})", row.label, row.shapes));
-                egui::ComboBox::from_id_salt(("send-row-action", row.key.as_str()))
-                    .selected_text(if row.draw { "Draw" } else { "Cut" })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut row.draw, false, "Cut");
-                        ui.selectable_value(&mut row.draw, true, "Draw");
-                    });
-                ui.label("Pressure");
-                ui.add(egui::DragValue::new(&mut row.pressure).range(1..=33));
-                ui.label("Speed");
-                ui.add(egui::DragValue::new(&mut row.speed).range(1..=30));
-                ui.label("Passes");
-                ui.add(egui::DragValue::new(&mut row.passes).range(1..=10));
+                let _ = Checkbox::new(Bind::bound(&mut row.enabled))
+                    .label(format!("{} ({})", row.label, row.shapes))
+                    .id_salt(("send-row-enabled", row.key.as_str()))
+                    .show(ui);
+                let _ = Select::new("Action", Bind::bound(&mut row.draw), &action_entries)
+                    .id_salt(("send-row-action", row.key.as_str()))
+                    .show(ui);
+                let _ = Text::new("Pressure").role(TypeRole::Label).show(ui);
+                crate::panels::number_u8(
+                    ui,
+                    ("send-row-pressure", row.key.as_str()),
+                    "Pressure",
+                    &mut row.pressure,
+                    1..=33,
+                );
+                let _ = Text::new("Speed").role(TypeRole::Label).show(ui);
+                crate::panels::number_u8(
+                    ui,
+                    ("send-row-speed", row.key.as_str()),
+                    "Speed",
+                    &mut row.speed,
+                    1..=30,
+                );
+                let _ = Text::new("Passes").role(TypeRole::Label).show(ui);
+                crate::panels::number_u8(
+                    ui,
+                    ("send-row-passes", row.key.as_str()),
+                    "Passes",
+                    &mut row.passes,
+                    1..=10,
+                );
             });
         }
     }
 
     /// Send › Advanced: cut order, interior first, overcut, weld on cut, track enhancing.
     pub fn send_advanced_ui(&mut self, ui: &mut egui::Ui) {
-        ui.label("Advanced");
+        let _ = Text::new("Advanced").role(TypeRole::Label).show(ui);
+        let order_entries = [
+            Entry::new("roller".to_string(), "Least roller movement"),
+            Entry::new("speed".to_string(), "Fastest path"),
+            Entry::new("none".to_string(), "Document order"),
+        ];
+        if !matches!(self.send.order.as_str(), "roller" | "speed" | "none") {
+            self.send.order = "roller".to_string();
+        }
         ui.scope(|ui| {
             ui.horizontal(|ui| {
-                ui.label("Cut order");
-                egui::ComboBox::from_id_salt("send-order")
-                    .selected_text(match self.send.order.as_str() {
-                        "speed" => "Fastest path",
-                        "none" => "Document order",
-                        _ => "Least roller movement",
-                    })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(
-                            &mut self.send.order,
-                            "roller".to_string(),
-                            "Least roller movement",
-                        );
-                        ui.selectable_value(
-                            &mut self.send.order,
-                            "speed".to_string(),
-                            "Fastest path",
-                        );
-                        ui.selectable_value(
-                            &mut self.send.order,
-                            "none".to_string(),
-                            "Document order",
-                        );
-                    });
+                let _ = Text::new("Cut order").role(TypeRole::Label).show(ui);
+                let _ = Select::new(
+                    "Cut order",
+                    Bind::bound(&mut self.send.order),
+                    &order_entries,
+                )
+                .id_salt("send-order")
+                .show(ui);
             });
-            ui.checkbox(&mut self.send.interior_first, "Cut inner contours first");
+            let _ = Checkbox::new(Bind::bound(&mut self.send.interior_first))
+                .label("Cut inner contours first")
+                .id_salt("send-interior-first")
+                .show(ui);
             ui.horizontal(|ui| {
-                ui.label("Overcut");
-                crate::panels::length_drag(ui, &mut self.send.overcut_mm, 0.0..=10.0, 0.05);
+                let _ = Text::new("Overcut").role(TypeRole::Label).show(ui);
+                crate::panels::length_drag(
+                    ui,
+                    "send-overcut",
+                    "Overcut",
+                    &mut self.send.overcut_mm,
+                    0.0..=10.0,
+                );
             });
-            ui.checkbox(&mut self.send.weld, "Weld overlapping shapes when cutting");
-            ui.checkbox(&mut self.send.track_enhancing, "Track enhancing");
+            let _ = Checkbox::new(Bind::bound(&mut self.send.weld))
+                .label("Weld overlapping shapes when cutting")
+                .id_salt("send-weld")
+                .show(ui);
+            let _ = Checkbox::new(Bind::bound(&mut self.send.track_enhancing))
+                .label("Track enhancing")
+                .id_salt("send-track-enhancing")
+                .show(ui);
         });
     }
 
@@ -291,11 +323,11 @@ impl StencilApp {
 
     /// The Send tab's job queue: add the open design, see and remove queued ones, send all.
     pub fn send_queue_ui(&mut self, ui: &mut egui::Ui) {
-        ui.separator();
-        ui.label("Job queue");
+        Divider::horizontal().show(ui);
+        let _ = Text::new("Job queue").role(TypeRole::Label).show(ui);
         let numbers = self.locale_numbers.clone();
         ui.horizontal(|ui| {
-            ui.label("Copies");
+            let _ = Text::new("Copies").role(TypeRole::Label).show(ui);
             let mut times = f64::from(self.send.queue_repeat);
             crate::panels::number(
                 ui,
@@ -307,15 +339,25 @@ impl StencilApp {
                 &numbers,
             );
             self.send.queue_repeat = times.round().clamp(1.0, 99.0) as u8;
-            if ui.button("Add to Queue").clicked() {
+            if Button::new("Add to Queue")
+                .size(ControlSize::Sm)
+                .id_salt("send-queue-add")
+                .show(ui)
+                .clicked()
+            {
                 self.queue_current(self.send.queue_repeat);
             }
         });
         let mut remove = None;
         for (i, job) in self.send.queue.iter().enumerate() {
             ui.horizontal(|ui| {
-                ui.label(format!("{}. {} × {}", i + 1, job.name, job.repeat));
-                if ui.small_button("Remove").clicked() {
+                let _ = Text::new(format!("{}. {} × {}", i + 1, job.name, job.repeat)).show(ui);
+                if Button::new("Remove")
+                    .size(ControlSize::Sm)
+                    .id_salt(("send-queue-remove", i))
+                    .show(ui)
+                    .clicked()
+                {
                     remove = Some(i);
                 }
             });
@@ -325,8 +367,11 @@ impl StencilApp {
         }
         let ready = !self.send.queue.is_empty() && !self.send.busy;
         ui.horizontal(|ui| {
-            if ui
-                .add_enabled(ready, egui::Button::new("Send Queue"))
+            if Button::new("Send Queue")
+                .size(ControlSize::Sm)
+                .id_salt("send-queue-send")
+                .enabled(ready)
+                .show(ui)
                 .clicked()
             {
                 if self.cutter_chosen() {
@@ -337,8 +382,11 @@ impl StencilApp {
                     self.status = "choose a cutter in the Send tab first".to_string();
                 }
             }
-            if ui
-                .add_enabled(ready, egui::Button::new("Clear Queue"))
+            if Button::new("Clear Queue")
+                .size(ControlSize::Sm)
+                .id_salt("send-queue-clear")
+                .enabled(ready)
+                .show(ui)
                 .clicked()
             {
                 self.send.queue.clear();
@@ -389,54 +437,51 @@ impl StencilApp {
 
     /// Send › My materials: pick, save or delete saved cut settings.
     pub fn custom_materials_ui(&mut self, ui: &mut egui::Ui) {
-        ui.label("My materials");
-        let names: Vec<String> = self
-            .prefs
-            .custom_materials
-            .iter()
-            .map(|m| {
-                format!(
-                    "{} (pressure {}, speed {}, {}×)",
-                    m.name, m.pressure, m.speed, m.passes
-                )
-            })
-            .collect();
+        let _ = Text::new("My materials").role(TypeRole::Label).show(ui);
+        let mut entries: Vec<Entry<Option<usize>>> = vec![Entry::new(None, "Choose…")];
+        entries.extend(
+            self.prefs
+                .custom_materials
+                .iter()
+                .enumerate()
+                .map(|(i, m)| {
+                    Entry::new(
+                        Some(i),
+                        format!(
+                            "{} (pressure {}, speed {}, {}×)",
+                            m.name, m.pressure, m.speed, m.passes
+                        ),
+                    )
+                }),
+        );
+        let mut selected = self.send.custom_material;
         let mut picked = None;
         let mut delete = false;
         ui.horizontal(|ui| {
-            let current = self
-                .send
-                .custom_material
-                .and_then(|i| names.get(i))
-                .cloned()
-                .unwrap_or_else(|| "Choose…".to_string());
-            egui::ComboBox::from_id_salt("send-my-material")
-                .selected_text(current)
-                .show_ui(ui, |ui| {
-                    for (i, name) in names.iter().enumerate() {
-                        if ui
-                            .selectable_label(self.send.custom_material == Some(i), name)
-                            .clicked()
-                        {
-                            picked = Some(i);
-                        }
-                    }
-                });
-            delete = ui
-                .add_enabled(
-                    self.send.custom_material.is_some(),
-                    egui::Button::new("Delete"),
-                )
+            let edit = Select::new("My materials", Bind::bound(&mut selected), &entries)
+                .id_salt("send-my-material")
+                .show(ui);
+            if let Some(&Some(i)) = edit.events.committed() {
+                picked = Some(i);
+            }
+            delete = Button::new("Delete")
+                .size(ControlSize::Sm)
+                .id_salt("send-my-material-delete")
+                .enabled(self.send.custom_material.is_some())
+                .show(ui)
                 .clicked();
         });
         let mut save = false;
         ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.send.custom_name)
-                    .hint_text("Material name")
-                    .desired_width(140.0),
-            );
-            save = ui.button("Save current settings").clicked();
+            let _ = TextField::new("Material name", Bind::bound(&mut self.send.custom_name))
+                .placeholder("Material name")
+                .id_salt("send-my-material-name")
+                .show(ui);
+            save = Button::new("Save current settings")
+                .size(ControlSize::Sm)
+                .id_salt("send-my-material-save")
+                .show(ui)
+                .clicked();
         });
         if let Some(i) = picked {
             self.apply_custom_material(i);
@@ -614,7 +659,7 @@ impl StencilApp {
 
     /// The Send view's "selected lines" buttons.
     pub fn send_assign_ui(&mut self, ui: &mut egui::Ui) {
-        ui.label("Selected lines");
+        let _ = Text::new("Selected lines").role(TypeRole::Label).show(ui);
         let any = !self.selected_shapes.is_empty();
         let mut chosen = None;
         ui.horizontal_wrapped(|ui| {

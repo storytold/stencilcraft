@@ -2,9 +2,10 @@
 //! on each shape (`production.fill_color` / `line_color`, `#rrggbb`) and drawn on the canvas;
 //! they label the design (cut by colour, print) without changing what is cut.
 
-use craft_theme::{ControlSize, Srgba};
+use craft_theme::{ControlSize, Srgba, TypeRole};
 use craft_ui::choice::Swatch;
 use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
+use craft_ui::display::Text;
 use craft_ui::sections::Panel;
 use craft_ui::text::TextField;
 use eframe::egui;
@@ -145,10 +146,22 @@ impl StencilApp {
                     // Silhouette's perforated line style: the lines become dashes that cut.
                     let (mut cut, mut gap) = self.perforate;
                     ui.horizontal(|ui| {
-                        ui.label("Perforate: cut");
-                        crate::panels::length_drag(ui, &mut cut, 0.2..=100.0, 0.1);
-                        ui.label("gap");
-                        crate::panels::length_drag(ui, &mut gap, 0.2..=100.0, 0.1);
+                        let _ = Text::new("Perforate: cut").role(TypeRole::Label).show(ui);
+                        crate::panels::length_drag(
+                            ui,
+                            "perforate-cut",
+                            "Perforate cut",
+                            &mut cut,
+                            0.2..=100.0,
+                        );
+                        let _ = Text::new("gap").role(TypeRole::Label).show(ui);
+                        crate::panels::length_drag(
+                            ui,
+                            "perforate-gap",
+                            "Perforate gap",
+                            &mut gap,
+                            0.2..=100.0,
+                        );
                     });
                     self.perforate = (cut, gap);
                     if button(ui, "Perforate Lines", any) {
@@ -246,7 +259,7 @@ impl StencilApp {
                             ColourTarget::Line => "line",
                             ColourTarget::Fill => "fill",
                         };
-                        ui.label(format!("{colour} {what} ({})", ids.len()));
+                        let _ = Text::new(format!("{colour} {what} ({})", ids.len())).show(ui);
                         if button(ui, "Select", true) {
                             select = Some(ids.clone());
                         }

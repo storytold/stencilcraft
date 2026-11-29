@@ -3,8 +3,10 @@
 //! and snapping (Show Print/Cut Border, Show Grid, Snap to Grid, Smart Snapping, tolerance,
 //! grid spacing and divisions). Page changes are document commands, so each is one undo step.
 
+use craft_theme::TypeRole;
 use craft_ui::choice::{Checkbox, Segmented};
 use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
+use craft_ui::display::Text;
 use craft_ui::pickers::Select;
 use craft_ui::sections::{Panel, Section};
 use eframe::egui;
@@ -144,7 +146,7 @@ impl StencilApp {
                         )
                         .id_salt("page-orientation")
                         .show(ui);
-                        ui.label("Page colour");
+                        let _ = Text::new("Page colour").role(TypeRole::Label).show(ui);
                         ui.horizontal_wrapped(|ui| {
                             use craft_ui::choice::Swatch;
                             for (i, colour) in crate::colour_panels::PALETTE.iter().enumerate() {
@@ -238,14 +240,14 @@ impl StencilApp {
                             );
                         });
                         // Silhouette's Primary Lines and Secondary Lines colours.
-                        ui.label("Primary lines");
+                        let _ = Text::new("Primary lines").role(TypeRole::Label).show(ui);
                         crate::misc_panels::swatch_row(
                             ui,
                             "page-grid-primary",
                             &mut prefs.grid_primary,
                             true,
                         );
-                        ui.label("Secondary lines");
+                        let _ = Text::new("Secondary lines").role(TypeRole::Label).show(ui);
                         crate::misc_panels::swatch_row(
                             ui,
                             "page-grid-secondary",

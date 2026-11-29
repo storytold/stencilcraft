@@ -6,8 +6,10 @@
 //! sets the font, size, alignment, line and character spacing and kerning of the text being
 //! typed or the selected text, and of new text.
 
+use craft_theme::TypeRole;
 use craft_ui::choice::{Checkbox, Segmented};
 use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
+use craft_ui::display::Text;
 use craft_ui::pickers::Select;
 use craft_ui::sections::{Panel, Section};
 use craft_ui::text::TextField;
@@ -168,9 +170,6 @@ fn rect_path(x0: f64, y0: f64, x1: f64, y1: f64) -> BezPath {
     path.close_path();
     path
 }
-
-const BOX_COLOUR: egui::Color32 = egui::Color32::from_rgb(40, 190, 60);
-const CARET_COLOUR: egui::Color32 = egui::Color32::from_rgb(225, 30, 30);
 
 impl StencilApp {
     /// Load the font list once, and choose a family for new text if none is set.
@@ -598,14 +597,18 @@ impl StencilApp {
                 }
             }
         }
-        self.paint_text_session(painter);
+        self.paint_text_session(ui, painter);
         true
     }
 
-    fn paint_text_session(&self, painter: &egui::Painter) {
+    fn paint_text_session(&self, ui: &egui::Ui, painter: &egui::Painter) {
         let Some(session) = &self.text_session else {
             return;
         };
+        let env = craft_ui::runtime::env::Env::of(ui);
+        let style = craft_ui::style::StyleCx::of_env(ui.ctx(), &env);
+        let box_colour = style.color(style.tokens.color.data.green).egui();
+        let caret_colour = style.color(style.tokens.color.data.red).egui();
         let view = self.view;
         let em = self.text_size / POINTS_PER_MM;
         let spec = session.id.and_then(|id| self.text_spec_of(id));
@@ -627,7 +630,7 @@ impl StencilApp {
             painter,
             &view,
             &[rect_path(x0, y0, x1, y1)],
-            BOX_COLOUR,
+            box_colour,
         );
         let caret = match &spec {
             Some(spec) => stencilcraft_engine::text::carets(spec)
@@ -641,7 +644,7 @@ impl StencilApp {
         };
         if let Some((base, top)) = caret {
             let (a, b) = (view.world_to_screen(base), view.world_to_screen(top));
-            painter.line_segment([a, b], egui::Stroke::new(2.0, CARET_COLOUR));
+            painter.line_segment([a, b], egui::Stroke::new(2.0, caret_colour));
         }
     }
 
@@ -736,7 +739,7 @@ impl StencilApp {
                     .limit(200)
                     .show(ui);
                 if !recent.is_empty() {
-                    ui.label("Recently used");
+                    let _ = Text::new("Recently used").role(TypeRole::Label).show(ui);
                     ui.horizontal_wrapped(|ui| {
                         for name in &recent {
                             if button(ui, name, true) {

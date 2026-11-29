@@ -2,7 +2,8 @@
 //! T-shirt front, a mug wrap, a card blank, a tote), centred on the page on a guide layer, so it
 //! shows for sizing and is never cut.
 
-use craft_ui::contract::{Props as _, ShowContainer as _};
+use craft_ui::contract::{Props as _, Show as _, ShowContainer as _};
+use craft_ui::display::Text;
 use craft_ui::sections::Panel;
 use eframe::egui;
 use stencilcraft_doc::CutStyle;
@@ -192,12 +193,13 @@ impl StencilApp {
                         if button(ui, "Add", true) {
                             picked = Some(i);
                         }
-                        ui.label(format!(
+                        let _ = Text::new(format!(
                             "{} ({} × {})",
                             s.name,
                             units.format(s.width_in * IN, 0),
                             units.format(s.height_in * IN, 0)
-                        ));
+                        ))
+                        .show(ui);
                     });
                 }
                 hint(

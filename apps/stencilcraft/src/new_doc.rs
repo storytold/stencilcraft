@@ -7,7 +7,8 @@
 //! `kerf.set` through the engine; mat and machine are app state, as on the Send tab.
 
 use craft_behavior::IconId;
-use craft_theme::TypeRole;
+use craft_theme::{ControlSize, TypeRole};
+use craft_ui::buttons::Button;
 use craft_ui::choice::Segmented;
 use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
 use craft_ui::dialog::Dialog;
@@ -1020,14 +1021,23 @@ impl NewDocState {
 
         ui.add_space(GAP_ROW);
         ui.horizontal(|ui| {
-            if ui
-                .add_enabled(choice.is_valid(), egui::Button::new("Save as Preset"))
+            if Button::new("Save as Preset")
+                .size(ControlSize::Sm)
+                .id_salt("new-doc-save-preset")
+                .enabled(choice.is_valid())
+                .show(ui)
                 .clicked()
             {
                 save = true;
             }
             let name = choice.name.trim();
-            if saved_names.iter().any(|s| s == name) && ui.button("Delete Preset").clicked() {
+            if saved_names.iter().any(|s| s == name)
+                && Button::new("Delete Preset")
+                    .size(ControlSize::Sm)
+                    .id_salt("new-doc-delete-preset")
+                    .show(ui)
+                    .clicked()
+            {
                 delete = Some(name.to_string());
             }
         });

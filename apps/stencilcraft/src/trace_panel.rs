@@ -15,10 +15,7 @@ use stencilcraft_geom::{BezPath, Point};
 use stencilcraft_raster::{TraceMode, TraceOptions};
 
 use crate::StencilApp;
-use crate::panels::{button, hint, labelled, number};
-
-/// Trace preview yellow, as in Silhouette Studio.
-const PREVIEW_YELLOW: egui::Color32 = egui::Color32::from_rgb(255, 214, 0);
+use crate::panels::{button, hint, labelled, number_enabled};
 
 /// The smallest trace area side, millimetres; a smaller drag is treated as a click.
 const MIN_AREA_MM: f64 = 0.5;
@@ -230,6 +227,7 @@ struct PreviewKey {
     area: [f64; 4],
     options: TraceOptions,
     outline: bool,
+    preview_colour: egui::Color32,
 }
 
 pub struct TracePreview {
@@ -243,6 +241,7 @@ fn preview_key(
     area: [f64; 4],
     options: TraceOptions,
     outline: bool,
+    preview_colour: egui::Color32,
 ) -> PreviewKey {
     let under = images_under(doc, area);
     PreviewKey {
@@ -261,6 +260,7 @@ fn preview_key(
         area,
         options,
         outline,
+        preview_colour,
     }
 }
 
@@ -270,6 +270,7 @@ fn build_piece(
     area: [f64; 4],
     options: &TraceOptions,
     outline: bool,
+    preview_colour: egui::Color32,
 ) -> Result<Option<PreviewPiece>, String> {
     let pixels = stencilcraft_raster::image_pixels(image).map_err(|e| e.to_string())?;
     let Some((crop, ox, oy)) = stencilcraft_raster::crop_to_area(image, &pixels, area) else {
@@ -306,7 +307,7 @@ fn build_piece(
         .iter()
         .map(|&on| {
             if on {
-                PREVIEW_YELLOW
+                preview_colour
             } else {
                 egui::Color32::TRANSPARENT
             }
@@ -334,14 +335,14 @@ fn build_piece(
 
 impl StencilApp {
     /// Rebuild the live preview when the area, the options or the images under it changed.
-    fn refresh_trace_preview(&mut self, ctx: &egui::Context) {
+    fn refresh_trace_preview(&mut self, ctx: &egui::Context, preview_colour: egui::Color32) {
         let Some(area) = self.panels.trace.area else {
             self.trace_preview = None;
             return;
         };
         let options = self.panels.trace.options(TraceMode::AllEdges);
         let outline = self.panels.trace.outline_preview;
-        let key = preview_key(&self.engine.doc, area, options, outline);
+        let key = preview_key(&self.engine.doc, area, options, outline, preview_colour);
         if self.trace_preview.as_ref().is_some_and(|p| p.key == key) {
             return;
         }
@@ -351,7 +352,7 @@ impl StencilApp {
             if !key.images.iter().any(|(id, ..)| *id == image.id) {
                 continue;
             }
-            match build_piece(ctx, image, area, &options, outline) {
+            match build_piece(ctx, image, area, &options, outline, preview_colour) {
                 Ok(Some(piece)) => pieces.push(piece),
                 Ok(None) => {}
                 Err(e) => error = Some(e),
@@ -463,7 +464,10 @@ impl StencilApp {
                 }
             }
         }
-        self.refresh_trace_preview(ui.ctx());
+        let env = craft_ui::runtime::env::Env::of(ui);
+        let style = craft_ui::style::StyleCx::of_env(ui.ctx(), &env);
+        let preview_colour = style.color(style.tokens.color.data.yellow).egui();
+        self.refresh_trace_preview(ui.ctx(), preview_colour);
         if let Some(preview) = &self.trace_preview {
             for piece in &preview.pieces {
                 if let Some(mask) = &piece.mask {
@@ -489,7 +493,7 @@ impl StencilApp {
                         painter,
                         &view,
                         &piece.outlines,
-                        PREVIEW_YELLOW,
+                        preview_colour,
                     );
                 }
             }
@@ -623,7 +627,6 @@ impl StencilApp {
 
     pub fn trace_panel(&mut self, ui: &mut egui::Ui) {
         self.panels.trace_shown = true;
-        let numbers = self.locale_numbers.clone();
         let has_area = self.panels.trace.area.is_some();
         let has_image = self
             .panels
@@ -662,84 +665,86 @@ impl StencilApp {
                 if draft.picking {
                     hint(ui, "Drag a box over the image to trace.");
                 }
-                ui.add_enabled_ui(has_area, |ui| {
-                    let _ =
-                        Section::new("Trace Preview")
-                            .id_salt("trace-preview")
-                            .show(ui, |ui, _| {
-                                let _ = Segmented::new(
-                                    "Preview",
-                                    Bind::bound(&mut draft.outline_preview),
-                                    &display_entries,
-                                )
-                                .id_salt("trace-display")
-                                .show(ui);
-                                labelled(ui, "Quality", |ui| {
-                                    let _ = Segmented::new(
-                                        "Trace quality",
-                                        Bind::bound(&mut draft.quality),
-                                        &quality_entries,
-                                    )
-                                    .id_salt("trace-quality")
-                                    .show(ui);
-                                });
-                            });
-                    let _ = Section::new("Filters")
-                        .id_salt("trace-filters")
-                        .show(ui, |ui, _| {
-                            labelled(ui, "Threshold", |ui| {
-                                let text = format!("{:.1} %", draft.threshold);
-                                // The slider writes the threshold as it moves; the reset is its default.
-                                let _ = Slider::new(
-                                    Bind::bound(&mut draft.threshold).reset(45.0),
-                                    0.0..=100.0,
-                                )
-                                .label("Threshold")
-                                .id_salt("trace-threshold")
-                                .value_text(text)
-                                .show(ui);
-                            });
-                            labelled(ui, "Despeckle", |ui| {
-                                number(
-                                    ui,
-                                    "trace-despeckle",
-                                    "Despeckle",
-                                    &mut draft.despeckle,
-                                    0.0..=10_000.0,
-                                    "{n} px",
-                                    &numbers,
-                                );
-                            });
-                            ui.horizontal(|ui| {
-                                let _ = Checkbox::new(Bind::bound(&mut draft.high_pass_on))
-                                    .label("High Pass")
-                                    .show(ui);
-                                number(
-                                    ui,
-                                    "trace-high-pass",
-                                    "High pass radius",
-                                    &mut draft.high_pass,
-                                    0.0..=50.0,
-                                    "{n} px",
-                                    &numbers,
-                                );
-                            });
-                            ui.horizontal(|ui| {
-                                let _ = Checkbox::new(Bind::bound(&mut draft.low_pass_on))
-                                    .label("Low Pass")
-                                    .show(ui);
-                                number(
-                                    ui,
-                                    "trace-low-pass",
-                                    "Low pass radius",
-                                    &mut draft.low_pass,
-                                    0.0..=50.0,
-                                    "{n} px",
-                                    &numbers,
-                                );
-                            });
+                let _ = Section::new("Trace Preview")
+                    .id_salt("trace-preview")
+                    .show(ui, |ui, _| {
+                        let _ = Segmented::new(
+                            "Preview",
+                            Bind::bound(&mut draft.outline_preview),
+                            &display_entries,
+                        )
+                        .id_salt("trace-display")
+                        .enabled(has_area)
+                        .show(ui);
+                        labelled(ui, "Quality", |ui| {
+                            let _ = Segmented::new(
+                                "Trace quality",
+                                Bind::bound(&mut draft.quality),
+                                &quality_entries,
+                            )
+                            .id_salt("trace-quality")
+                            .enabled(has_area)
+                            .show(ui);
                         });
-                });
+                    });
+                let _ = Section::new("Filters")
+                    .id_salt("trace-filters")
+                    .show(ui, |ui, _| {
+                        labelled(ui, "Threshold", |ui| {
+                            let text = format!("{:.1} %", draft.threshold);
+                            // The slider writes the threshold as it moves; the reset is its default.
+                            let _ = Slider::new(
+                                Bind::bound(&mut draft.threshold).reset(45.0),
+                                0.0..=100.0,
+                            )
+                            .label("Threshold")
+                            .id_salt("trace-threshold")
+                            .value_text(text)
+                            .enabled(has_area)
+                            .show(ui);
+                        });
+                        labelled(ui, "Despeckle", |ui| {
+                            number_enabled(
+                                ui,
+                                "trace-despeckle",
+                                "Despeckle",
+                                &mut draft.despeckle,
+                                0.0..=10_000.0,
+                                "{n} px",
+                                has_area,
+                            );
+                        });
+                        ui.horizontal(|ui| {
+                            let _ = Checkbox::new(Bind::bound(&mut draft.high_pass_on))
+                                .label("High Pass")
+                                .enabled(has_area)
+                                .show(ui);
+                            number_enabled(
+                                ui,
+                                "trace-high-pass",
+                                "High pass radius",
+                                &mut draft.high_pass,
+                                0.0..=50.0,
+                                "{n} px",
+                                has_area,
+                            );
+                        });
+                        ui.horizontal(|ui| {
+                            let _ = Checkbox::new(Bind::bound(&mut draft.low_pass_on))
+                                .label("Low Pass")
+                                .enabled(has_area)
+                                .show(ui);
+                            number_enabled(
+                                ui,
+                                "trace-low-pass",
+                                "Low pass radius",
+                                &mut draft.low_pass,
+                                0.0..=50.0,
+                                "{n} px",
+                                has_area,
+                            );
+                        });
+                    });
                 if let Some(error) = &error {
                     hint(ui, error);
                 }
@@ -754,48 +759,55 @@ impl StencilApp {
                         }
                     }
                 });
-                ui.add_enabled_ui(has_image, |ui| {
-                let _ = Section::new("Trace by Colour").id_salt("trace-colours").show(ui, |ui, _| {
-                    ui.horizontal(|ui| {
-                        labelled(ui, "Colours", |ui| {
-                            number(
-                                ui,
-                                "trace-colour-count",
-                                "Colours to find",
-                                &mut draft.colour_count,
-                                2.0..=16.0,
-                                "{n}",
-                                &numbers,
-                            );
-                        });
-                        find_colours = button(ui, "Find Colours", has_image);
-                    });
-                    for (i, (colour, traced)) in draft.palette.iter_mut().enumerate() {
+                let _ = Section::new("Trace by Colour")
+                    .id_salt("trace-colours")
+                    .show(ui, |ui, _| {
                         ui.horizontal(|ui| {
-                            let (rect, _) = ui
-                                .allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-                            let [r, g, b] = *colour;
-                            ui.painter()
-                                .rect_filled(rect, 2.0, egui::Color32::from_rgb(r, g, b));
-                            let label = format!("{} {}", i + 1, stencilcraft_raster::hex(*colour));
-                            let _ = Checkbox::new(Bind::bound(traced))
-                                .label(label)
-                                .id_salt(("trace-colour", i))
-                                .show(ui);
+                            labelled(ui, "Colours", |ui| {
+                                number_enabled(
+                                    ui,
+                                    "trace-colour-count",
+                                    "Colours to find",
+                                    &mut draft.colour_count,
+                                    2.0..=16.0,
+                                    "{n}",
+                                    has_image,
+                                );
+                            });
+                            find_colours = button(ui, "Find Colours", has_image);
                         });
-                    }
-                    by_colour = button(
-                        ui,
-                        "Trace by Colour",
-                        has_image && draft.palette.iter().any(|(_, on)| *on),
-                    );
-                    hint(
-                        ui,
-                        "Each ticked colour becomes a filled layer; unticked colours (like the \
-                         background) are left out.",
-                    );
-                });
-            });
+                        for (i, (colour, traced)) in draft.palette.iter_mut().enumerate() {
+                            ui.horizontal(|ui| {
+                                let (rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(16.0, 16.0),
+                                    egui::Sense::hover(),
+                                );
+                                let [r, g, b] = *colour;
+                                ui.painter().rect_filled(
+                                    rect,
+                                    2.0,
+                                    egui::Color32::from_rgb(r, g, b),
+                                );
+                                let label =
+                                    format!("{} {}", i + 1, stencilcraft_raster::hex(*colour));
+                                let _ = Checkbox::new(Bind::bound(traced))
+                                    .label(label)
+                                    .id_salt(("trace-colour", i))
+                                    .enabled(has_image)
+                                    .show(ui);
+                            });
+                        }
+                        by_colour = button(
+                            ui,
+                            "Trace by Colour",
+                            has_image && draft.palette.iter().any(|(_, on)| *on),
+                        );
+                        hint(
+                            ui,
+                            "Each ticked colour becomes a filled layer; unticked colours (like the \
+                             background) are left out.",
+                        );
+                    });
                 if !has_area && !draft.picking {
                     hint(
                         ui,

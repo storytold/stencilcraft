@@ -1,7 +1,10 @@
 //! Edit › History, Edit › Preferences and Select › Save/Edit Selection panels.
 
+use craft_theme::{ControlSize, TypeRole, Variant};
+use craft_ui::buttons::Button;
 use craft_ui::choice::{Checkbox, Segmented};
 use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
+use craft_ui::display::{Divider, Text};
 use craft_ui::sections::Panel;
 use craft_ui::text::TextField;
 use eframe::egui;
@@ -85,18 +88,43 @@ impl StencilApp {
         let _ = Panel::new("History")
             .id_salt("stencilcraft-history-panel")
             .show(ui, |ui, _| {
-                if ui.selectable_label(undo.is_empty(), "Start").clicked() {
+                if Button::new("Start")
+                    .variant(if undo.is_empty() {
+                        Variant::SECONDARY
+                    } else {
+                        Variant::GHOST
+                    })
+                    .size(ControlSize::Sm)
+                    .id_salt("history-start")
+                    .show(ui)
+                    .clicked()
+                {
                     go_to = Some(0);
                 }
                 for (i, label) in undo.iter().enumerate() {
                     let current = i + 1 == undo.len();
-                    if ui.selectable_label(current, history_title(label)).clicked() {
+                    if Button::new(history_title(label))
+                        .variant(if current {
+                            Variant::SECONDARY
+                        } else {
+                            Variant::GHOST
+                        })
+                        .size(ControlSize::Sm)
+                        .id_salt(("history-undo", i))
+                        .show(ui)
+                        .clicked()
+                    {
                         go_to = Some(i + 1);
                     }
                 }
                 for (i, label) in redo.iter().enumerate() {
-                    let text = egui::RichText::new(history_title(label)).weak();
-                    if ui.selectable_label(false, text).clicked() {
+                    if Button::new(history_title(label))
+                        .variant(Variant::GHOST)
+                        .size(ControlSize::Sm)
+                        .id_salt(("history-redo", i))
+                        .show(ui)
+                        .clicked()
+                    {
                         go_to = Some(undo.len() + i + 1);
                     }
                 }
@@ -124,12 +152,12 @@ impl StencilApp {
         let _ = Panel::new("Preferences")
             .id_salt("stencilcraft-preferences-panel")
             .show(ui, |ui, _| {
-                ui.label("Appearance");
+                let _ = Text::new("Appearance").role(TypeRole::Label).show(ui);
                 let _ = Segmented::new("Theme", Bind::bound(&mut theme), &theme_entries)
                     .id_salt("pref-theme")
                     .show(ui);
-                ui.separator();
-                ui.label("Canvas");
+                Divider::horizontal().show(ui);
+                let _ = Text::new("Canvas").role(TypeRole::Label).show(ui);
                 for (label, value) in [
                     ("Show rulers", &mut prefs.show_rulers),
                     ("Show grid", &mut prefs.show_grid),
@@ -143,13 +171,15 @@ impl StencilApp {
                 ] {
                     let _ = Checkbox::new(Bind::bound(value)).label(label).show(ui);
                 }
-                ui.separator();
-                ui.label("Units");
+                Divider::horizontal().show(ui);
+                let _ = Text::new("Units").role(TypeRole::Label).show(ui);
                 let _ = Segmented::new("Units", Bind::bound(&mut prefs.length_unit), &unit_entries)
                     .id_salt("pref-units")
                     .show(ui);
-                ui.separator();
-                ui.label("Defaults: new shapes");
+                Divider::horizontal().show(ui);
+                let _ = Text::new("Defaults: new shapes")
+                    .role(TypeRole::Label)
+                    .show(ui);
                 let mut solid = prefs.default_fill.is_some();
                 let _ = Segmented::new(
                     "Default fill style",
@@ -185,8 +215,8 @@ impl StencilApp {
                 )
                 .id_salt("pref-panel-mode")
                 .show(ui);
-                ui.separator();
-                ui.label("Print");
+                Divider::horizontal().show(ui);
+                let _ = Text::new("Print").role(TypeRole::Label).show(ui);
                 let _ = Checkbox::new(Bind::bound(&mut prefs.show_print_preview))
                     .label("Show print preview")
                     .show(ui);
@@ -220,8 +250,8 @@ impl StencilApp {
                         &numbers,
                     );
                 }
-                ui.separator();
-                ui.label("Import");
+                Divider::horizontal().show(ui);
+                let _ = Text::new("Import").role(TypeRole::Label).show(ui);
                 hint(ui, "DXF files open:");
                 let _ = Segmented::new(
                     "DXF: Open",
@@ -236,8 +266,10 @@ impl StencilApp {
                 let _ = Checkbox::new(Bind::bound(&mut prefs.png_autotrace))
                     .label("PNG: Autotrace (cut round transparency)")
                     .show(ui);
-                ui.separator();
-                ui.label("Tools: action after tool use");
+                Divider::horizontal().show(ui);
+                let _ = Text::new("Tools: action after tool use")
+                    .role(TypeRole::Label)
+                    .show(ui);
                 for (label, id, value, keep) in [
                     (
                         "After creating a shape",
@@ -290,8 +322,8 @@ impl StencilApp {
                 )
                 .id_salt("pref-drag-select")
                 .show(ui);
-                ui.separator();
-                ui.label("Sending");
+                Divider::horizontal().show(ui);
+                let _ = Text::new("Sending").role(TypeRole::Label).show(ui);
                 let mut auto = prefs.packet_bytes.is_none();
                 let _ = Segmented::new(
                     "Packet size",
@@ -322,8 +354,8 @@ impl StencilApp {
                     ui,
                     "Bytes sent to the cutter per write; lower it if a machine stops mid-job.",
                 );
-                ui.separator();
-                ui.label("Maintenance");
+                Divider::horizontal().show(ui);
+                let _ = Text::new("Maintenance").role(TypeRole::Label).show(ui);
                 if button(ui, "Restore Factory Defaults…", true) {
                     restore = true;
                 }
@@ -395,7 +427,7 @@ impl StencilApp {
                 save = button(ui, "Save Current Selection", any && !name.trim().is_empty());
                 for (i, s) in saved.iter().enumerate() {
                     ui.horizontal(|ui| {
-                        ui.label(format!("{} ({})", s.name, s.ids.len()));
+                        let _ = Text::new(format!("{} ({})", s.name, s.ids.len())).show(ui);
                         if button(ui, "Select", true) {
                             pick = Some(i);
                         }

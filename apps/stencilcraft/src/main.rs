@@ -3087,15 +3087,23 @@ impl StencilApp {
             .iter()
             .any(|id| self.outer_group(*id).is_some());
         let mut chosen = None;
-        let mut item = |ui: &mut egui::Ui, label: &str, enabled: bool, action: TopMenuAction| {
-            if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
-                chosen = Some(action);
-                ui.close();
-            }
-        };
+        let mut item =
+            |ui: &mut egui::Ui, label: &'static str, enabled: bool, action: TopMenuAction| {
+                if Button::new(label)
+                    .variant(Variant::GHOST)
+                    .size(ControlSize::Sm)
+                    .id_salt(("shape-ctx", label))
+                    .enabled(enabled)
+                    .show(ui)
+                    .clicked()
+                {
+                    chosen = Some(action);
+                    ui.close();
+                }
+            };
         item(ui, "Undo", self.engine.can_undo(), TopMenuAction::Undo);
         item(ui, "Redo", self.engine.can_redo(), TopMenuAction::Redo);
-        ui.separator();
+        Divider::horizontal().show(ui);
         if any {
             item(ui, "Cut", true, TopMenuAction::Cut);
             item(ui, "Copy", true, TopMenuAction::Copy);
@@ -3122,7 +3130,7 @@ impl StencilApp {
         }
         item(ui, "Duplicate", true, TopMenuAction::Duplicate);
         item(ui, "Delete", true, TopMenuAction::Delete);
-        ui.separator();
+        Divider::horizontal().show(ui);
         item(
             ui,
             "Flip Horizontally",
@@ -3135,10 +3143,14 @@ impl StencilApp {
             true,
             TopMenuAction::Flip(DistributionAxis::Vertical),
         );
-        ui.separator();
+        Divider::horizontal().show(ui);
         let mut edit_points = false;
-        if ui
-            .add_enabled(count == 1 && !grouped, egui::Button::new("Edit Points"))
+        if Button::new("Edit Points")
+            .variant(Variant::GHOST)
+            .size(ControlSize::Sm)
+            .id_salt("shape-ctx-edit-points")
+            .enabled(count == 1 && !grouped)
+            .show(ui)
             .clicked()
         {
             edit_points = true;
@@ -3151,14 +3163,20 @@ impl StencilApp {
             TopMenuAction::Pathfinder(BooleanOperation::Union),
         );
         let mut offset = false;
-        if ui.button("Offset").clicked() {
+        if Button::new("Offset")
+            .variant(Variant::GHOST)
+            .size(ControlSize::Sm)
+            .id_salt("shape-ctx-offset")
+            .show(ui)
+            .clicked()
+        {
             offset = true;
             ui.close();
         }
-        ui.separator();
+        Divider::horizontal().show(ui);
         item(ui, "Group", count >= 2, TopMenuAction::Group);
         item(ui, "Ungroup", grouped || count >= 1, TopMenuAction::Ungroup);
-        ui.separator();
+        Divider::horizontal().show(ui);
         item(
             ui,
             "Send to Back",
@@ -3225,7 +3243,14 @@ impl StencilApp {
             ),
         ];
         for (label, enabled, action) in items {
-            if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+            if Button::new(label)
+                .variant(Variant::GHOST)
+                .size(ControlSize::Sm)
+                .id_salt(("point-ctx", label))
+                .enabled(enabled)
+                .show(ui)
+                .clicked()
+            {
                 self.handle_edit_action(action);
                 ui.close();
             }
@@ -6083,14 +6108,27 @@ impl StencilApp {
             }
         }
         if self.send.connection_mode == 2 {
-            ui.label("Pair the Classic Bluetooth device in system settings; enter its Classic address and RFCOMM channel.");
+            let _ = Text::new("Pair the Classic Bluetooth device in system settings; enter its Classic address and RFCOMM channel.").show(ui);
             ui.horizontal(|ui| {
-                ui.label("Bluetooth address");
-                ui.text_edit_singleline(&mut self.send.bluetooth_address);
+                let _ = Text::new("Bluetooth address")
+                    .role(TypeRole::Label)
+                    .show(ui);
+                let _ = TextField::new(
+                    "Bluetooth address",
+                    Bind::bound(&mut self.send.bluetooth_address),
+                )
+                .id_salt("send-bt-address")
+                .show(ui);
             });
             ui.horizontal(|ui| {
-                ui.label("RFCOMM channel");
-                ui.add(egui::DragValue::new(&mut self.send.bluetooth_channel).range(1..=30));
+                let _ = Text::new("RFCOMM channel").role(TypeRole::Label).show(ui);
+                panels::number_u8(
+                    ui,
+                    "send-bt-channel",
+                    "RFCOMM channel",
+                    &mut self.send.bluetooth_channel,
+                    1..=30,
+                );
             });
         } else {
             let (label, command) = if self.send.connection_mode == 1 {
@@ -6148,7 +6186,7 @@ impl StencilApp {
         }
 
         self.send_assign_ui(ui);
-        ui.separator();
+        Divider::horizontal().show(ui);
         let _ = Text::new("Model").show(ui);
         if let Some(firmware) = &self.send.firmware {
             let _ = Text::new(format!("Firmware: {firmware}")).show(ui);
@@ -6190,22 +6228,34 @@ impl StencilApp {
                 self.engine.doc.board.height_mm,
             );
             ui.horizontal(|ui| {
-                ui.label("Width");
-                let changed_w = ui
-                    .add(
-                        egui::DragValue::new(&mut width)
-                            .range(1.0..=100000.0)
-                            .speed(1.0),
-                    )
-                    .changed();
-                ui.label("Length");
-                let changed_h = ui
-                    .add(
-                        egui::DragValue::new(&mut height)
-                            .range(1.0..=100000.0)
-                            .speed(1.0),
-                    )
-                    .changed();
+                let _ = Text::new("Width").role(TypeRole::Label).show(ui);
+                let edit_w = NumberField::new("Width", Bind::given(Some(width)))
+                    .id_salt("send-matless-width")
+                    .range(1.0..=100000.0)
+                    .max_decimals(1)
+                    .unit("mm")
+                    .show(ui);
+                let mut changed_w = false;
+                if let Some(Some(v)) = edit_w.events.value().copied()
+                    && v.is_finite()
+                {
+                    width = v.clamp(1.0, 100000.0);
+                    changed_w = true;
+                }
+                let _ = Text::new("Length").role(TypeRole::Label).show(ui);
+                let edit_h = NumberField::new("Length", Bind::given(Some(height)))
+                    .id_salt("send-matless-height")
+                    .range(1.0..=100000.0)
+                    .max_decimals(1)
+                    .unit("mm")
+                    .show(ui);
+                let mut changed_h = false;
+                if let Some(Some(v)) = edit_h.events.value().copied()
+                    && v.is_finite()
+                {
+                    height = v.clamp(1.0, 100000.0);
+                    changed_h = true;
+                }
                 if changed_w || changed_h {
                     self.run_command(Command::DocumentSetBoard {
                         width_mm: width,
@@ -6297,18 +6347,30 @@ impl StencilApp {
             .id_salt("send-tool")
             .show(ui);
         ui.horizontal(|ui| {
-            ui.label("Tool holder");
+            let _ = Text::new("Tool holder").role(TypeRole::Label).show(ui);
             let max = caps.and_then(|c| c.tool_holders).unwrap_or(1).max(1);
             self.send.holder = self.send.holder.clamp(1, max);
-            ui.add(egui::DragValue::new(&mut self.send.holder).range(1..=max));
-            ui.label("Passes");
+            panels::number_u8(
+                ui,
+                "send-holder",
+                "Tool holder",
+                &mut self.send.holder,
+                1..=max,
+            );
+            let _ = Text::new("Passes").role(TypeRole::Label).show(ui);
             let max_passes = if caps.is_some_and(|c| c.multi_pass) {
                 10
             } else {
                 1
             };
             self.send.passes = self.send.passes.clamp(1, max_passes);
-            ui.add(egui::DragValue::new(&mut self.send.passes).range(1..=max_passes));
+            panels::number_u8(
+                ui,
+                "send-passes",
+                "Passes",
+                &mut self.send.passes,
+                1..=max_passes,
+            );
         });
         let _ = Checkbox::new(Bind::bound(&mut self.send.mirror))
             .label("Mirror on material")
@@ -6337,8 +6399,14 @@ impl StencilApp {
         }
         if self.send.set_blade_depth {
             ui.horizontal(|ui| {
-                ui.label("AutoBlade depth");
-                ui.add(egui::DragValue::new(&mut self.send.blade_depth).range(0..=10));
+                let _ = Text::new("AutoBlade depth").role(TypeRole::Label).show(ui);
+                panels::number_u8(
+                    ui,
+                    "send-blade-depth-value",
+                    "AutoBlade depth",
+                    &mut self.send.blade_depth,
+                    0..=10,
+                );
             });
         }
         let _ = Checkbox::new(Bind::bound(&mut self.send.bbox_only))

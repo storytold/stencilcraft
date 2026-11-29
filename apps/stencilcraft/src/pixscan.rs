@@ -6,6 +6,7 @@
 use craft_theme::{ControlSize, Variant};
 use craft_ui::buttons::Button;
 use craft_ui::contract::{Props as _, Show as _, ShowContainer as _};
+use craft_ui::display::Text;
 use craft_ui::sections::Panel;
 use eframe::egui;
 use stencilcraft_engine::Command;
@@ -164,7 +165,8 @@ impl StencilApp {
             });
             if picking {
                 let next = CORNER_NAMES.get(picked).copied().unwrap_or("corner");
-                ui.label(format!("Click the page's {next} corner ({picked} of 4)."));
+                let _ = Text::new(format!("Click the page's {next} corner ({picked} of 4)."))
+                    .show(ui);
             }
             straighten = Button::new("Straighten to Page")
                 .variant(Variant::PRIMARY)

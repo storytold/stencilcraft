@@ -9,7 +9,7 @@ use stencilcraft_doc::Document;
 use stencilcraft_geom::Shape as _;
 
 use crate::StencilApp;
-use crate::panels::{button, hint, labelled, number};
+use crate::panels::{button, hint, labelled, number_enabled};
 
 /// Clearance kept between the marks and the design, millimetres.
 const MARK_GAP_MM: f64 = 2.0;
@@ -141,7 +141,6 @@ impl StencilApp {
     }
 
     pub fn print_cut_panel(&mut self, ui: &mut egui::Ui) {
-        let numbers = self.locale_numbers.clone();
         let mut on = self.prefs.print_cut_marks;
         let mut marks = self.prefs.marks;
         let over = if on { self.shapes_over_marks() } else { 0 };
@@ -152,10 +151,13 @@ impl StencilApp {
                 let _ = Checkbox::new(Bind::bound(&mut on))
                     .label("Show Registration Marks")
                     .show(ui);
-                ui.add_enabled_ui(on, |ui| {
-                let styles = [Entry::new(false, "Type 1 (three marks)"), Entry::new(true, "Type 2 (four)")];
+                let styles = [
+                    Entry::new(false, "Type 1 (three marks)"),
+                    Entry::new(true, "Type 2 (four)"),
+                ];
                 let _ = Segmented::new("Mark style", Bind::bound(&mut marks.four_marks), &styles)
                     .id_salt("marks-style")
+                    .enabled(on)
                     .show(ui);
                 for (label, id, value, range) in [
                     ("Length", "marks-length", &mut marks.length_mm, 2.0..=100.0),
@@ -168,23 +170,27 @@ impl StencilApp {
                     ("Inset", "marks-inset", &mut marks.inset_mm, 0.0..=100.0),
                 ] {
                     labelled(ui, label, |ui| {
-                        number(ui, id, label, value, range, "{n} mm", &numbers);
+                        number_enabled(ui, id, label, value, range, "{n} mm", on);
                     });
                 }
                 ui.horizontal(|ui| {
-                    let _ = Checkbox::new(Bind::bound(&mut marks.bleed)).label("Bleed").show(ui);
-                    number(
+                    let _ = Checkbox::new(Bind::bound(&mut marks.bleed))
+                        .label("Bleed")
+                        .enabled(on)
+                        .show(ui);
+                    number_enabled(
                         ui,
                         "marks-bleed",
                         "Bleed",
                         &mut marks.bleed_mm,
                         0.0..=10.0,
                         "{n} mm",
-                        &numbers,
+                        on,
                     );
                 });
                 let _ = Checkbox::new(Bind::bound(&mut marks.print_cut_lines))
                     .label("Print Cut Lines")
+                    .enabled(on)
                     .show(ui);
                 if over > 0 {
                     hint(
@@ -196,14 +202,13 @@ impl StencilApp {
                     );
                 }
                 ui.horizontal(|ui| {
-                    print = button(ui, "Print…", true);
+                    print = button(ui, "Print…", on);
                     defaults = button(
                         ui,
                         "Defaults",
-                        marks != crate::print_marks::MarkSettings::default(),
+                        on && marks != crate::print_marks::MarkSettings::default(),
                     );
                 });
-            });
                 hint(
                     ui,
                     "Print the page at 100 % (no fit to page), load it with the marks at the top \

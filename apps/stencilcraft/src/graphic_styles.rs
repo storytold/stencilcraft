@@ -3,6 +3,7 @@
 //! selected shapes take the first one's style.
 
 use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
+use craft_ui::display::Text;
 use craft_ui::sections::Panel;
 use craft_ui::text::TextField;
 use eframe::egui;
@@ -132,11 +133,12 @@ impl StencilApp {
                                 .allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
                             ui.painter().rect_filled(rect, 2.0, c);
                         }
-                        ui.label(format!(
+                        let _ = Text::new(format!(
                             "{} ({})",
                             s.name,
                             if s.engrave { "engrave" } else { "cut" }
-                        ));
+                        ))
+                        .show(ui);
                         if button(ui, "Apply", any) {
                             apply = Some(i);
                         }

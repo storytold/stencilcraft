@@ -263,7 +263,11 @@ fn slot_button<T: Clone + PartialEq>(
                     Some(key) => format!("{}\t{key}", tool.label),
                     None => tool.label.clone(),
                 };
-                if ui.selectable_label(tool.id == shown.id, text).clicked() {
+                if craft_ui::menu::MenuItem::new(text)
+                    .check(tool.id == shown.id)
+                    .show(ui)
+                    .ran
+                {
                     select = Some(tool.id.clone());
                     ui.close();
                 }

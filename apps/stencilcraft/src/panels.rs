@@ -10,7 +10,7 @@ use craft_ui::bars::AlignAction;
 use craft_ui::buttons::{Button, IconButton};
 use craft_ui::choice::{Checkbox, Segmented};
 use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
-use craft_ui::display::{Shade, Text};
+use craft_ui::display::{Divider, Shade, Text};
 use craft_ui::sections::{Panel, Section};
 use craft_ui::text::NumberField;
 use eframe::egui;
@@ -350,12 +350,26 @@ pub(crate) fn number(
     unit: &str,
     _numbers: &LocaleNumbers,
 ) -> bool {
+    number_enabled(ui, id, label, value, range, unit, true)
+}
+
+/// A number field with explicit enabled state that reports a committed value.
+pub(crate) fn number_enabled(
+    ui: &mut egui::Ui,
+    id: &str,
+    label: &str,
+    value: &mut f64,
+    range: std::ops::RangeInclusive<f64>,
+    unit: &str,
+    enabled: bool,
+) -> bool {
     let (shown, range, unit, per) = in_display(*value, range, unit);
     let edit = NumberField::new(label.to_owned(), Bind::given(Some(shown)))
         .id_salt(id.to_owned())
         .range(range)
         .max_decimals(3)
         .unit(unit_text(unit))
+        .enabled(enabled)
         .show(ui);
     match edit.events.committed() {
         Some(Some(v)) if v.is_finite() => {
@@ -364,6 +378,34 @@ pub(crate) fn number(
         }
         _ => false,
     }
+}
+
+/// An integer number field backed by a `u8` value.
+pub(crate) fn number_u8(
+    ui: &mut egui::Ui,
+    id: impl egui::AsIdSalt,
+    label: &str,
+    value: &mut u8,
+    range: std::ops::RangeInclusive<u8>,
+) -> bool {
+    let shown = f64::from(*value);
+    let edit = NumberField::new(label.to_owned(), Bind::given(Some(shown)))
+        .id_salt(id)
+        .range(f64::from(*range.start())..=f64::from(*range.end()))
+        .max_decimals(0)
+        .show(ui);
+    if let Some(Some(v)) = edit.events.value().copied()
+        && v.is_finite()
+    {
+        let next = v
+            .round()
+            .clamp(f64::from(*range.start()), f64::from(*range.end())) as u8;
+        if next != *value {
+            *value = next;
+            return true;
+        }
+    }
+    false
 }
 
 /// The app's number locale. At the pin a number field reads its locale from the runtime's env, so this keeps
@@ -440,7 +482,7 @@ pub(crate) fn align_bar(
     ui.horizontal_wrapped(|ui| {
         for (i, (action, icon, label)) in BUTTONS.into_iter().enumerate() {
             if i == 4 {
-                ui.separator();
+                Divider::vertical().show(ui);
             }
             if IconButton::new(IconId::new(icon))
                 .label(label)
@@ -477,28 +519,32 @@ pub(crate) fn in_display(
     )
 }
 
-/// A drag value for a length in millimetres, shown in the display unit; `speed_mm` is the
-/// change per pixel dragged, in millimetres.
+/// A numeric field for a length in millimetres, shown in the display unit.
 pub(crate) fn length_drag(
     ui: &mut egui::Ui,
+    id: &str,
+    label: &str,
     mm: &mut f64,
     range: std::ops::RangeInclusive<f64>,
-    speed_mm: f64,
-) -> egui::Response {
+) -> bool {
     let unit = stencilcraft_ui_egui::length_unit();
     let per = unit.per_mm();
-    let mut shown = *mm * per;
-    let response = ui.add(
-        egui::DragValue::new(&mut shown)
-            .range((range.start() * per)..=(range.end() * per))
-            .speed(speed_mm * per)
-            .max_decimals(unit.decimals().saturating_add(1))
-            .suffix(format!(" {}", unit.symbol())),
-    );
-    if response.changed() && shown.is_finite() && per > 0.0 {
-        *mm = (shown / per).clamp(*range.start(), *range.end());
+    let shown = *mm * per;
+    let edit = NumberField::new(label.to_owned(), Bind::given(Some(shown)))
+        .id_salt(id.to_owned())
+        .range((range.start() * per)..=(range.end() * per))
+        .max_decimals(unit.decimals().saturating_add(1))
+        .unit(unit.symbol().to_owned())
+        .show(ui);
+    if let Some(Some(v)) = edit.events.value().copied()
+        && v.is_finite()
+        && per > 0.0
+    {
+        *mm = (v / per).clamp(*range.start(), *range.end());
+        true
+    } else {
+        false
     }
-    response
 }
 
 /// A length in millimetres written in the display unit, e.g. `12.3 mm` or `0.484 in`.

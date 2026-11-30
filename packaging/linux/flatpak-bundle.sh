@@ -133,7 +133,7 @@ else
     --allow=bluetooth \
     --system-talk-name=org.bluez \
     --device=dri \
-    --device=usb \
+    --device=all \
     --filesystem=xdg-documents \
     --filesystem=xdg-pictures
 

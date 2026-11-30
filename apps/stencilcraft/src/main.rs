@@ -1264,14 +1264,80 @@ fn machine_paths(doc: &stencilcraft_doc::Document) -> Vec<Vec<(f64, f64)>> {
     paths
 }
 
+fn print_usage() {
+    println!("stencilcraft — desktop app");
+    println!(
+        "usage: stencilcraft [--control PORT] [FILE.{}]",
+        stencilcraft_doc::FORMAT_EXTENSION
+    );
+}
+
+fn early_help_query(argv: &[std::ffi::OsString]) -> bool {
+    matches!(argv, [only] if matches!(only.to_str(), Some("--help" | "-h")))
+}
+
+/// Preserves the Launcher's `--` separator when forwarding arguments to `parse_cli_args`.
+fn forwarded_args(launch: &launch_profile::Launch) -> Vec<std::ffi::OsString> {
+    launch.passthrough_args_with_launcher_separator()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum CliAction {
+    Help,
+    Run {
+        control_port: Option<u16>,
+        open_path: Option<String>,
+    },
+}
+
+fn parse_cli_args(args: &[std::ffi::OsString], nightly: bool) -> Result<CliAction, String> {
+    let mut control_port: Option<u16> = None;
+    let mut open_path: Option<String> = None;
+    let mut iter = args.iter();
+    let mut files_only = false;
+    while let Some(arg) = iter.next() {
+        if files_only {
+            if arg == "--" {
+                continue;
+            }
+            if !nightly || open_path.is_none() {
+                open_path = Some(arg.to_string_lossy().into_owned());
+            }
+            continue;
+        }
+        match arg.to_str() {
+            Some("--") => files_only = true,
+            Some("--control") => {
+                let port = iter
+                    .next()
+                    .ok_or_else(|| "--control needs a port".to_string())?;
+                control_port = Some(
+                    port.to_string_lossy()
+                        .parse()
+                        .map_err(|_| "--control needs a numeric port".to_string())?,
+                );
+            }
+            Some("-h" | "--help") => return Ok(CliAction::Help),
+            _ => {
+                if !nightly || open_path.is_none() {
+                    open_path = Some(arg.to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    if nightly && control_port.is_some() {
+        return Err("StencilCraft Nightly does not open the automation control server".into());
+    }
+    Ok(CliAction::Run {
+        control_port,
+        open_path,
+    })
+}
+
 fn main() -> Result<(), String> {
     let argv: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-    // Plain `--version`, or the Launcher's `--launch-profile nightly-v1 --profile-root <dir>
-    // --version`: answered before logging, root validation, or any window.
-    if build_flavor::version_query(&argv)
-        || (build_flavor::COMPILED == build_flavor::BuildFlavor::NightlyV1
-            && launch_profile::version_query(&argv))
-    {
+    // Plain `--version` or `--help` are answered before logging, root validation, or any window.
+    if build_flavor::version_query(&argv) {
         println!(
             "{}",
             build_flavor::version_line(
@@ -1282,27 +1348,38 @@ fn main() -> Result<(), String> {
         );
         return Ok(());
     }
+    if early_help_query(&argv) {
+        print_usage();
+        return Ok(());
+    }
 
-    let launch = launch_profile::parse(argv)
-        .and_then(|launch| {
-            build_flavor::require_profile(build_flavor::COMPILED, &launch.profile)?;
-            launch_profile::prepare(launch, |root| {
-                launch_profile::validate_root(
-                    root,
-                    |key| std::env::var_os(key),
-                    std::env::current_exe().ok().as_deref(),
-                )
-            })
-        })
-        .map_err(|error| {
-            eprintln!("StencilCraft launch profile: {error}");
-            error
-        })?;
-    let nightly = launch.profile.is_nightly();
-    launch_profile::install(launch.profile).map_err(|error| {
+    let launch = launch_profile::prepare_launch(build_flavor::COMPILED, argv).map_err(|error| {
         eprintln!("StencilCraft launch profile: {error}");
-        error
+        error.to_string()
     })?;
+    if launch.is_version_query() {
+        println!(
+            "{}",
+            build_flavor::version_line(
+                build_flavor::COMPILED,
+                build_flavor::STABLE_VERSION_LINE,
+                build_flavor::VERSION,
+            )
+        );
+        return Ok(());
+    }
+    let nightly = launch.profile.is_nightly();
+
+    let (control_port, open_path) = match parse_cli_args(&forwarded_args(&launch), nightly)? {
+        CliAction::Help => {
+            print_usage();
+            return Ok(());
+        }
+        CliAction::Run {
+            control_port,
+            open_path,
+        } => (control_port, open_path),
+    };
 
     let mut session = nightly_session::shared();
     let mut previous_unclean = false;
@@ -1323,47 +1400,6 @@ fn main() -> Result<(), String> {
             }
             Err(error) => {
                 log::warn!("Nightly session state unavailable: {error}");
-            }
-        }
-    }
-
-    let mut control_port: Option<u16> = None;
-    let mut open_path: Option<String> = None;
-    if nightly {
-        // Nightly's first argument is the `--` separator from `launch_profile::parse`;
-        // everything after it is a file name, never an option.
-        if let Some(first) = launch.args.get(1) {
-            open_path = Some(first.to_string_lossy().into_owned());
-        }
-    } else {
-        let mut args = launch.args.into_iter();
-        let mut files_only = false;
-        while let Some(arg) = args.next() {
-            if files_only {
-                open_path = Some(arg.to_string_lossy().into_owned());
-                continue;
-            }
-            match arg.to_str() {
-                Some("--") => files_only = true,
-                Some("--control") => {
-                    let port = args
-                        .next()
-                        .ok_or_else(|| "--control needs a port".to_string())?;
-                    control_port = Some(
-                        port.to_string_lossy()
-                            .parse()
-                            .map_err(|_| "--control needs a numeric port".to_string())?,
-                    );
-                }
-                Some("-h" | "--help") => {
-                    println!("stencilcraft — desktop app");
-                    println!(
-                        "usage: stencilcraft [--control PORT] [FILE.{}]",
-                        stencilcraft_doc::FORMAT_EXTENSION
-                    );
-                    return Ok(());
-                }
-                _ => open_path = Some(arg.to_string_lossy().into_owned()),
             }
         }
     }
@@ -12358,5 +12394,126 @@ mod tests {
             let _ = crate::framework::before_input(&ctx, stencilcraft_ui_egui::ColorTheme::Dark);
             assert!(!ctx.global_style().right_to_left);
         }
+    }
+
+    #[test]
+    fn early_help_query_matches_only_standalone_help_flags() {
+        let args = |values: &[&str]| {
+            values
+                .iter()
+                .map(std::ffi::OsString::from)
+                .collect::<Vec<_>>()
+        };
+        assert!(early_help_query(&args(&["--help"])));
+        assert!(early_help_query(&args(&["-h"])));
+        assert!(!early_help_query(&args(&[])));
+        assert!(!early_help_query(&args(&["--", "--help"])));
+        assert!(!early_help_query(&args(&["--help", "cut.stencilcraft"])));
+    }
+
+    #[test]
+    fn launcher_forwarded_files_keep_their_separator_into_parse_cli_args() {
+        let args = |values: &[&str]| {
+            values
+                .iter()
+                .map(std::ffi::OsString::from)
+                .collect::<Vec<_>>()
+        };
+        let nightly = build_flavor::BuildFlavor::NightlyV1;
+        let root = if cfg!(windows) {
+            r"C:\nightly-data\profiles\stencilcraft"
+        } else {
+            "/nightly-data/profiles/stencilcraft"
+        };
+
+        let argv = craft_nightly::launch_arguments(
+            std::path::Path::new(root),
+            &args(&["first.stencilcraft", "second.stencilcraft"]),
+        );
+        let launch = launch_profile::parse_startup(nightly, argv).expect("launcher startup");
+        assert_eq!(
+            parse_cli_args(&forwarded_args(&launch), true).expect("first file wins"),
+            CliAction::Run {
+                control_port: None,
+                open_path: Some("first.stencilcraft".into()),
+            }
+        );
+
+        for leading_dash in ["-cut.stencilcraft", "--control", "--help"] {
+            let argv =
+                craft_nightly::launch_arguments(std::path::Path::new(root), &args(&[leading_dash]));
+            let launch = launch_profile::parse_startup(nightly, argv).expect("launcher startup");
+            assert_eq!(
+                parse_cli_args(&forwarded_args(&launch), true).expect("leading-dash file path"),
+                CliAction::Run {
+                    control_port: None,
+                    open_path: Some(leading_dash.into()),
+                }
+            );
+        }
+
+        let repeated = craft_nightly::launch_arguments(
+            std::path::Path::new(root),
+            &args(&["--", "nested.stencilcraft"]),
+        );
+        let launch = launch_profile::parse_startup(nightly, repeated).expect("launcher startup");
+        assert_eq!(
+            parse_cli_args(&forwarded_args(&launch), true).expect("repeated separator"),
+            CliAction::Run {
+                control_port: None,
+                open_path: Some("nested.stencilcraft".into()),
+            }
+        );
+
+        // Direct nightly launches open files, honor `--help`, and refuse `--control`.
+        let direct_file = launch_profile::parse_startup(nightly, args(&["direct.stencilcraft"]))
+            .expect("direct startup");
+        assert_eq!(
+            parse_cli_args(&forwarded_args(&direct_file), true).expect("direct file"),
+            CliAction::Run {
+                control_port: None,
+                open_path: Some("direct.stencilcraft".into()),
+            }
+        );
+        let direct_help =
+            launch_profile::parse_startup(nightly, args(&["--help"])).expect("direct help");
+        assert_eq!(
+            parse_cli_args(&forwarded_args(&direct_help), true).expect("help action"),
+            CliAction::Help
+        );
+        let direct_control = launch_profile::parse_startup(nightly, args(&["--control", "9100"]))
+            .expect("direct control");
+        assert!(parse_cli_args(&forwarded_args(&direct_control), true).is_err());
+    }
+
+    #[test]
+    fn stable_parse_cli_args_parses_control_port_help_and_files() {
+        let args = |values: &[&str]| {
+            values
+                .iter()
+                .map(std::ffi::OsString::from)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            parse_cli_args(&args(&["--control", "9123", "sheet.stencilcraft"]), false)
+                .expect("stable control and file"),
+            CliAction::Run {
+                control_port: Some(9123),
+                open_path: Some("sheet.stencilcraft".into()),
+            }
+        );
+        assert_eq!(
+            parse_cli_args(&args(&["--", "--control"]), false).expect("file after separator"),
+            CliAction::Run {
+                control_port: None,
+                open_path: Some("--control".into()),
+            }
+        );
+        assert_eq!(
+            parse_cli_args(&args(&["-h"]), false).expect("help"),
+            CliAction::Help
+        );
+        assert!(parse_cli_args(&args(&["--control"]), false).is_err());
+        assert!(parse_cli_args(&args(&["--control", "not-a-port"]), false).is_err());
     }
 }

@@ -1,6 +1,9 @@
-//! Build-time channel is distinct from a launch selector. A runtime environment cannot promote a stable build.
-use crate::launch_profile::Profile;
+//! Build-time channel is distinct from a launch selector. A runtime environment cannot promote a
+//! stable build.
+
 use std::ffi::OsString;
+
+pub use craft_nightly::BuildFlavor;
 
 #[allow(dead_code)]
 pub const APP_ID: &str = "ai.storyteller.stencilcraft";
@@ -8,46 +11,31 @@ pub const APP_ID: &str = "ai.storyteller.stencilcraft";
 pub const NIGHTLY_APP_ID: &str = "ai.storyteller.stencilcraft.nightly-v1";
 pub const NIGHTLY_PACKAGE_ID: &str = "ai.storyteller.stencilcraft.nightly";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BuildFlavor {
-    Stable,
-    NightlyV1,
-}
-
 pub const COMPILED: BuildFlavor = if cfg!(stencilcraft_nightly_v1) {
     BuildFlavor::NightlyV1
 } else {
     BuildFlavor::Stable
 };
 
-/// The version baked in by `build.rs`: the workspace version for stable, the exact feed identity for nightly.
+/// The version baked in by `build.rs`: the workspace version for stable, the exact feed identity
+/// for nightly.
 pub const VERSION: &str = env!("STENCILCRAFT_BUILT_VERSION");
 
 /// The plain `stencilcraft --version` line for stable builds.
 pub const STABLE_VERSION_LINE: &str = concat!("StencilCraft ", env!("CARGO_PKG_VERSION"));
-
-pub fn require_profile(flavor: BuildFlavor, profile: &Profile) -> Result<(), String> {
-    match (flavor, profile.is_nightly()) {
-        (BuildFlavor::NightlyV1, false) => {
-            Err("Open StencilCraft Nightly from ArtCraft Launcher".into())
-        }
-        (BuildFlavor::Stable, true) => {
-            Err("This is a stable StencilCraft build; nightly-v1 requires the nightly build".into())
-        }
-        _ => Ok(()),
-    }
-}
 
 #[allow(dead_code)]
 pub fn needs_native_error(flavor: BuildFlavor, desktop_session: bool) -> bool {
     desktop_session && flavor == BuildFlavor::NightlyV1
 }
 
+/// The packaging/version probe must work even when no profile location can be resolved.
 pub fn version_query(args: &[OsString]) -> bool {
     matches!(args, [arg] if arg == "--version" || arg == "-V")
 }
 
-/// The line `--version` prints: `StencilCraft <version> (nightly-v1)` for nightly, stable's own form otherwise.
+/// The line `--version` prints: `StencilCraft <version> (nightly-v1)` for nightly, stable's own
+/// form otherwise.
 pub fn version_line(flavor: BuildFlavor, stable: &str, version: &str) -> String {
     match flavor {
         BuildFlavor::Stable => stable.to_owned(),
@@ -57,7 +45,8 @@ pub fn version_line(flavor: BuildFlavor, stable: &str, version: &str) -> String 
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{BuildFlavor, COMPILED, VERSION, needs_native_error, version_line, version_query};
+    use std::path::{Path, PathBuf};
 
     #[test]
     fn only_a_nightly_desktop_refusal_requests_a_native_dialog() {
@@ -68,20 +57,39 @@ mod tests {
     }
 
     #[test]
-    fn nightly_build_without_a_profile_is_refused_before_startup() {
-        let started = std::cell::Cell::new(false);
-        let result =
-            require_profile(BuildFlavor::NightlyV1, &Profile::Stable).map(|()| started.set(true));
-        assert!(result.unwrap_err().contains("ArtCraft Launcher"));
-        assert!(!started.get());
+    fn nightly_build_self_isolates_on_direct_launch_without_launcher_flags() {
+        let expected = craft_nightly::canonical_profile_root(crate::profile_root::APP_ID).unwrap();
+        let launch =
+            crate::launch_profile::parse_startup(BuildFlavor::NightlyV1, Vec::new()).unwrap();
+        assert_eq!(launch.profile, craft_nightly::Profile::NightlyV1(expected));
+        assert!(launch.passthrough_args.is_empty());
     }
 
     #[test]
-    fn stable_and_nightly_flavors_accept_only_their_own_profile() {
-        let nightly = Profile::NightlyV1(std::path::PathBuf::from("already validated root"));
-        assert!(require_profile(BuildFlavor::Stable, &Profile::Stable).is_ok());
-        assert!(require_profile(BuildFlavor::Stable, &nightly).is_err());
-        assert!(require_profile(BuildFlavor::NightlyV1, &nightly).is_ok());
+    fn stable_flavor_rejects_nightly_flags_while_nightly_accepts_them() {
+        let root = if cfg!(windows) {
+            r"C:\NightlyData\profiles\stencilcraft"
+        } else {
+            "/nightly-data/profiles/stencilcraft"
+        };
+        let nightly_args = craft_nightly::launch_arguments(Path::new(root), &[]);
+
+        let stable = crate::launch_profile::parse_startup(BuildFlavor::Stable, Vec::new()).unwrap();
+        assert_eq!(stable.profile, craft_nightly::Profile::Stable);
+
+        let stable_with_flags =
+            crate::launch_profile::parse_startup(BuildFlavor::Stable, nightly_args.clone());
+        assert!(matches!(
+            stable_with_flags,
+            Err(craft_nightly::ProfileError::NightlyFlagsInStableBuild)
+        ));
+
+        let nightly =
+            crate::launch_profile::parse_startup(BuildFlavor::NightlyV1, nightly_args).unwrap();
+        assert_eq!(
+            nightly.profile,
+            craft_nightly::Profile::NightlyV1(PathBuf::from(root))
+        );
     }
 
     #[test]

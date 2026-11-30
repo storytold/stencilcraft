@@ -1463,6 +1463,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-nightly"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=6778f5e590842323aeb78c80d48f77a3fdcd8ca2#6778f5e590842323aeb78c80d48f77a3fdcd8ca2"
+dependencies = [
+ "uds_windows",
+ "winsafe",
+]
+
+[[package]]
 name = "craft-pdf"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=6778f5e590842323aeb78c80d48f77a3fdcd8ca2#6778f5e590842323aeb78c80d48f77a3fdcd8ca2"
@@ -6132,6 +6141,7 @@ dependencies = [
  "craft-jsonrpc",
  "craft-keymap",
  "craft-menu",
+ "craft-nightly",
  "craft-raster-codecs",
  "craft-settings",
  "craft-text",
@@ -6162,7 +6172,6 @@ dependencies = [
  "tiny-skia 0.12.0",
  "vectorcraft-text",
  "winresource",
- "winsafe",
 ]
 
 [[package]]

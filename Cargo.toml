@@ -50,6 +50,7 @@ craft-font-manager = { git = "https://github.com/storytold/craft-libs", rev = "6
 craft-text = { git = "https://github.com/storytold/craft-libs", rev = "6778f5e590842323aeb78c80d48f77a3fdcd8ca2", default-features = false }
 craft-keymap = { git = "https://github.com/storytold/craft-libs", rev = "6778f5e590842323aeb78c80d48f77a3fdcd8ca2" }
 craft-menu = { git = "https://github.com/storytold/craft-libs", rev = "6778f5e590842323aeb78c80d48f77a3fdcd8ca2" }
+craft-nightly = { git = "https://github.com/storytold/craft-libs", rev = "6778f5e590842323aeb78c80d48f77a3fdcd8ca2" }
 craft-i18n = { git = "https://github.com/storytold/craft-libs", rev = "6778f5e590842323aeb78c80d48f77a3fdcd8ca2" }
 # Reuse VectorCraft's Session command engine and curve-preserving geometry. StencilCraft adapts its
 # flat millimetre document at the engine boundary; keep the full engine's optional font bundle off.

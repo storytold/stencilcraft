@@ -25,6 +25,7 @@ craft-font-manager = { workspace = true, features = ["ui"] }
 craft-text = { workspace = true, features = ["ui"] }
 craft-keymap = { workspace = true }
 craft-menu = { workspace = true }
+craft-nightly = { workspace = true }
 craft-window = { workspace = true, features = ["ui"] }
 eframe = { workspace = true }
 rfd = { workspace = true }
@@ -53,9 +54,6 @@ tiny-skia = { workspace = true }
 [build-dependencies]
 # Icon + VERSIONINFO for stencilcraft.exe; build.rs only uses it when the target is Windows.
 winresource = "0.1"
-
-[target.'cfg(windows)'.dependencies]
-winsafe = { version = "0.0.29", default-features = false, features = ["kernel"] }
 
 [dev-dependencies]
 # A font built in code for the font-file test (no font file in this repository).

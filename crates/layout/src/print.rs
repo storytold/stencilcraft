@@ -184,17 +184,8 @@ pub fn print_sheets(doc: &Document, options: &PrintOptions) -> Result<Vec<PrintS
 }
 
 fn rgb(color: &str) -> (u8, u8, u8) {
-    let hex = color.trim_start_matches('#');
-    let channel = |i: usize| {
-        hex.get(i..i + 2)
-            .and_then(|h| u8::from_str_radix(h, 16).ok())
-            .unwrap_or(0)
-    };
-    if hex.len() == 6 {
-        (channel(0), channel(2), channel(4))
-    } else {
-        (0, 0, 0)
-    }
+    let [r, g, b] = stencilcraft_doc::canvas::parse_hex_color(color).unwrap_or([0, 0, 0]);
+    (r, g, b)
 }
 
 /// A multi-page PDF, one page per sheet, at actual size (print at 100%, no fit-to-page).

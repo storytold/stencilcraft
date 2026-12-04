@@ -1578,17 +1578,10 @@ pub fn paint_texture_quad(
     painter.add(egui::Shape::mesh(mesh));
 }
 
-/// A `#rrggbb` colour, if well formed.
+/// A `#rrggbb` (or `#rgb`) colour, if well formed.
 pub fn parse_hex_colour(hex: &str) -> Option<egui::Color32> {
-    let hex = hex.strip_prefix('#')?;
-    if hex.len() != 6 || !hex.is_ascii() {
-        return None;
-    }
-    let byte = |i: usize| {
-        hex.get(i..i + 2)
-            .and_then(|h| u8::from_str_radix(h, 16).ok())
-    };
-    Some(egui::Color32::from_rgb(byte(0)?, byte(2)?, byte(4)?))
+    let [r, g, b] = stencilcraft_doc::canvas::parse_hex_color(hex)?;
+    Some(egui::Color32::from_rgb(r, g, b))
 }
 
 /// Most pixel rows one fill paints (a huge zoomed shape is filled over its visible part only).

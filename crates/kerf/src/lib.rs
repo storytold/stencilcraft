@@ -933,7 +933,7 @@ mod tests {
     #[test]
     fn growing_closes_a_slot_narrower_than_twice_the_distance() {
         // A 10 × 10 block with a 0.4 mm slot cut down from the top to y = 2.
-        let slotted = vec![
+        let slotted = [
             Point::new(0.0, 0.0),
             Point::new(10.0, 0.0),
             Point::new(10.0, 10.0),

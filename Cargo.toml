@@ -36,7 +36,6 @@ craft-jsonrpc = { git = "https://github.com/storytold/craft-libs", rev = "6778f5
 craft-mcp = { git = "https://github.com/storytold/craft-libs", rev = "6778f5e590842323aeb78c80d48f77a3fdcd8ca2" }
 craft-dxf = { git = "https://github.com/storytold/craft-libs", rev = "6778f5e590842323aeb78c80d48f77a3fdcd8ca2" }
 craft-eps = { git = "https://github.com/storytold/craft-libs", rev = "6778f5e590842323aeb78c80d48f77a3fdcd8ca2", features = ["paths"] }
-craft-gcode = { git = "https://github.com/storytold/craft-libs", rev = "6778f5e590842323aeb78c80d48f77a3fdcd8ca2" }
 craft-plotter = { git = "https://github.com/storytold/craft-libs", rev = "6778f5e590842323aeb78c80d48f77a3fdcd8ca2", features = ["serde"] }
 craft-pdf = { git = "https://github.com/storytold/craft-libs", rev = "6778f5e590842323aeb78c80d48f77a3fdcd8ca2", features = ["write", "paths"] }
 craft-silhouette-studio = { git = "https://github.com/storytold/craft-libs", rev = "6778f5e590842323aeb78c80d48f77a3fdcd8ca2" }
@@ -72,7 +71,9 @@ stencilcraft-raster = { path = "crates/raster" }
 stencilcraft-import = { path = "crates/import" }
 stencilcraft-pdf = { path = "crates/pdf" }
 stencilcraft-gcode = { path = "crates/gcode" }
+stencilcraft-dispatch = { path = "crates/dispatch" }
 stencilcraft-generate = { path = "crates/generate" }
+stencilcraft-scan = { path = "crates/scan" }
 stencilcraft-engine = { path = "crates/engine" }
 stencilcraft-machine = { path = "crates/machine" }
 stencilcraft-mcp = { path = "crates/mcp" }
@@ -143,3 +144,6 @@ winit = { git = "https://github.com/storytold/winit", rev = "a517b3846ee8457d84e
 [workspace.metadata.cl]
 selection = ["stencilcraft", "stencilcraft-ui-egui"]
 tracked = ["egui", "eframe"]
+
+[patch."https://github.com/storytold/craft-libs"]
+craft-stencilcraft-document = { path = "crates/craft-stencilcraft-document" }

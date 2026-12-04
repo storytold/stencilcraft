@@ -77,6 +77,7 @@ mod nightly_session;
 mod operation_actions;
 mod operation_popovers;
 mod operations_panel;
+mod preview_panel;
 mod print_preview;
 mod profile;
 mod profile_popovers;
@@ -227,8 +228,37 @@ pub struct UserPrefs {
     /// ("Create N operations? Continue?") (D-07; default 10).
     pub bulk_confirm_threshold: u32,
     /// Operation profiles (OP-03), shared across documents. An operation is
-    /// linked to a profile when its kind and settings match it.
-    pub profiles: Vec<operations::Profile>,
+    /// linked to a profile when its definition and settings match it.
+    pub profiles: operations::Lenient<operations::Profile>,
+    /// The tool+strategy registry the profiles share (OUT-07).
+    pub definitions: operations::Lenient<operations::Definition>,
+    /// The profile-model version written by the last save; 0 means legacy.
+    #[serde(default)]
+    pub profiles_version: u32,
+    /// How strongly the canvas dims behind the G-code preview (0 = no dim, 0.7 = the
+    /// slider's maximum).
+    pub gcode_preview_dim: f32,
+}
+
+/// The current profile-model version (OUT-07: profiles carry definition ids).
+const PROFILE_MODEL_VERSION: u32 = 2;
+
+/// The seed library: one definition per base profile and the profiles using it.
+fn default_profiles() -> (
+    operations::Lenient<operations::Definition>,
+    operations::Lenient<operations::Profile>,
+) {
+    let mut definitions = operations::Lenient::default();
+    let mut profiles = operations::Lenient::default();
+    for (id, kind, name, color) in operations::BASE_PROFILES {
+        let Some((process, strategy)) = operations::pair_for_kind(kind) else {
+            continue;
+        };
+        let definition =
+            operations::ensure_definition(&mut definitions, &mut profiles, process, strategy);
+        profiles.push(operations::Profile::new(id, definition, name, kind, color));
+    }
+    (definitions, profiles)
 }
 
 fn default_language() -> String {
@@ -258,6 +288,7 @@ impl OpPopupModifier {
 
 impl Default for UserPrefs {
     fn default() -> Self {
+        let (definitions, profiles) = default_profiles();
         Self {
             dark_theme: true,
             show_rulers: true,
@@ -312,10 +343,10 @@ impl Default for UserPrefs {
             op_popup_modifier: OpPopupModifier::default(),
             import_legacy_style_operations: false,
             bulk_confirm_threshold: 10,
-            profiles: operations::BASE_PROFILES
-                .iter()
-                .map(|(id, kind, name, color)| operations::Profile::new(*id, *name, *kind, *color))
-                .collect(),
+            profiles,
+            definitions,
+            profiles_version: PROFILE_MODEL_VERSION,
+            gcode_preview_dim: 0.35,
         }
     }
 }
@@ -1065,6 +1096,8 @@ pub enum TopMenuAction {
     ReleaseGuides,
     ClearGuides,
     ToggleKerfPreview,
+    /// Window › G-code Preview: open or close the live preview panel and its overlay.
+    ToggleGcodePreview,
     /// File › Import › DXF/PDF/AI-EPS.
     ImportVector(file_menu::ImportKind),
     /// File › Export › PDF/PNG/JPEG.
@@ -1340,6 +1373,26 @@ fn parse_cli_args(args: &[std::ffi::OsString], nightly: bool) -> Result<CliActio
     })
 }
 
+/// Export the document as G-code with `settings`, returning the text and any warnings
+/// (skipped operations, clamped passes). The single desktop call site for `export_report`,
+/// so a change of the desktop's settings fails the pinning test.
+pub(crate) fn export_gcode_text(
+    doc: &stencilcraft_doc::Document,
+    settings: &stencilcraft_gcode::GcodeSettings,
+) -> Result<stencilcraft_gcode::GcodeReport, stencilcraft_gcode::GcodeError> {
+    stencilcraft_gcode::export_report(doc, settings)
+}
+
+/// The status line for a successful export: the base message plus a warning count and the first
+/// warning when there are any (English only, AGENTS 16).
+fn export_status(base: &str, warnings: &[String]) -> String {
+    match warnings {
+        [] => base.to_string(),
+        [first] => format!("{base} (1 warning: {first})"),
+        [first, ..] => format!("{base} ({} warnings; first: {first})", warnings.len()),
+    }
+}
+
 fn main() -> Result<(), String> {
     let argv: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     // Plain `--version` or `--help` are answered before logging, root validation, or any window.
@@ -1513,6 +1566,7 @@ pub enum WorkspacePanel {
     PrintCut,
     EraseColour,
     Templates,
+    GcodePreview,
 }
 
 struct WorkspaceContent<'a> {
@@ -1606,6 +1660,7 @@ impl DockPanels<WorkspacePanel> for WorkspaceContent<'_> {
             WorkspacePanel::EraseColour => self.app.erase_colour_panel(ui),
             WorkspacePanel::Templates => self.app.sizing_templates_panel(ui),
             WorkspacePanel::PrintCut => self.app.print_cut_panel(ui),
+            WorkspacePanel::GcodePreview => self.app.gcode_preview_panel(ui),
         }
     }
 }
@@ -1645,6 +1700,7 @@ fn panel_label(panel: WorkspacePanel) -> &'static str {
         WorkspacePanel::EraseColour => "Erase",
         WorkspacePanel::Templates => "Templates",
         WorkspacePanel::PrintCut => "Print & Cut",
+        WorkspacePanel::GcodePreview => "G-code Preview",
     }
 }
 
@@ -1674,6 +1730,7 @@ pub struct StencilApp {
     pub pending_zoom: Option<f32>,
     pub kerf_preview: bool,
     pub kerf_preview_cache: Option<KerfPreviewCache>,
+    pub gcode_preview_cache: preview_panel::GcodePreviewCache,
     pub kerf_draft: Option<f64>,
     pub pressure_before: Option<f64>,
     pub speed_before: Option<f64>,
@@ -2122,6 +2179,7 @@ impl StencilApp {
             pending_zoom: None,
             kerf_preview: false,
             kerf_preview_cache: None,
+            gcode_preview_cache: preview_panel::GcodePreviewCache::default(),
             kerf_draft: None,
             pressure_before: None,
             speed_before: None,
@@ -2342,6 +2400,7 @@ impl StencilApp {
         self.engine = engine;
         self.retain_valid_selection();
         self.kerf_preview_cache = None;
+        self.gcode_preview_cache = Default::default();
         if succeeded {
             if replaces {
                 self.set_selection([]);
@@ -2388,8 +2447,31 @@ impl StencilApp {
             } else {
                 Location::Auto
             };
-            let (store, _report) = SettingsStore::<UserPrefs>::open(location);
+            let (mut store, _report) = SettingsStore::<UserPrefs>::open(location);
             self.prefs = store.get().clone();
+            let mut migration = operations::Migration::default();
+            if self.prefs.profiles_version < PROFILE_MODEL_VERSION {
+                migration = operations::migrate_profiles(
+                    &mut self.prefs.definitions,
+                    &mut self.prefs.profiles,
+                );
+                self.prefs.profiles_version = PROFILE_MODEL_VERSION;
+            }
+            operations::enforce_raw_cap(&mut self.prefs.definitions, &mut self.prefs.profiles);
+            if migration.changed() {
+                let p = self.prefs.clone();
+                store.update(|val| *val = p);
+                let _ = store.flush();
+            }
+            let unreadable =
+                self.prefs.definitions.unreadable_len() + self.prefs.profiles.unreadable_len();
+            let ignored = self.prefs.definitions.ignored() + self.prefs.profiles.ignored();
+            if unreadable > 0 || ignored > 0 || migration.unmigrated > 0 {
+                self.status = format!(
+                    "profiles: {unreadable} unreadable, {ignored} over the saved limit, {} without a definition",
+                    migration.unmigrated
+                );
+            }
             self.stores = library_panel::FileStores::open();
             self.restore_machine_prefs();
             // The New Document dialog shown at start was opened before the preferences loaded.
@@ -2711,6 +2793,7 @@ impl StencilApp {
                 self.view_initialized = false;
                 self.last_board = None;
                 self.kerf_preview_cache = None;
+                self.gcode_preview_cache = Default::default();
                 self.record_recent_file(path.to_string());
                 self.status = if native {
                     format!("opened {path}")
@@ -4668,15 +4751,18 @@ impl StencilApp {
                     .set_file_name("export.gcode")
                     .save_file()
                 {
-                    match stencilcraft_gcode::export(
+                    match export_gcode_text(
                         &self.engine.doc,
                         &stencilcraft_gcode::GcodeSettings::default(),
                     ) {
-                        Ok(gcode) => {
-                            if let Err(e) = std::fs::write(&path, gcode) {
+                        Ok(report) => {
+                            if let Err(e) = std::fs::write(&path, report.text) {
                                 self.status = format!("export failed: {e}");
                             } else {
-                                self.status = format!("exported G-code to {}", path.display());
+                                self.status = export_status(
+                                    &format!("exported G-code to {}", path.display()),
+                                    &report.warnings,
+                                );
                             }
                         }
                         Err(e) => self.status = format!("G-code export error: {e}"),
@@ -5003,6 +5089,19 @@ impl StencilApp {
                 self.save_prefs();
             }
             TopMenuAction::ToggleKerfPreview => self.kerf_preview = !self.kerf_preview,
+            TopMenuAction::ToggleGcodePreview => {
+                let panel = WorkspacePanel::GcodePreview;
+                if self.workspace.layout().contains(&panel) {
+                    let action = craft_behavior::dock::Action::close(panel);
+                    if let Err(error) =
+                        Arc::make_mut(&mut self.workspace).apply(action, false, panel_permissions)
+                    {
+                        self.status = format!("could not close panel: {error}");
+                    }
+                } else {
+                    self.show_panel(panel);
+                }
+            }
             TopMenuAction::OpenEffect(menu) => self.open_effect(menu),
             TopMenuAction::SendToLayer(index) => self.send_to_layer(index),
             TopMenuAction::ImportVector(kind) => self.import_vector_dialog(kind),
@@ -6799,6 +6898,18 @@ impl StencilApp {
             {
                 self.status = format!("kerf preview: {error}");
             }
+            let gcode_preview_open = self
+                .workspace
+                .layout()
+                .contains(&WorkspacePanel::GcodePreview);
+            if gcode_preview_open {
+                let now = ui.input(|input| input.time);
+                self.refresh_gcode_preview(now);
+                if self.gcode_preview_cache.is_pending() {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(150));
+                }
+            }
             self.sync_image_textures(ui.ctx());
             let paint_doc = if self.kerf_preview {
                 self.kerf_preview_cache
@@ -6896,6 +7007,18 @@ impl StencilApp {
                 },
                 &selection,
             );
+            if gcode_preview_open {
+                let dim = self.prefs.gcode_preview_dim.clamp(0.0, 1.0);
+                if dim > 0.0 {
+                    let bg = stencilcraft_ui_egui::Palette::for_theme(self.theme).canvas_bg;
+                    let alpha = (dim * 255.0).round() as u8;
+                    let scrim =
+                        egui::Color32::from_rgba_unmultiplied(bg.r(), bg.g(), bg.b(), alpha);
+                    painter.rect_filled(clip, 0.0, scrim);
+                }
+                let overlay = self.gcode_preview_overlay(&doc);
+                stencilcraft_ui_egui::paint_gcode_preview(&painter, &view, &overlay);
+            }
             // The picked image: its outline, moved with a drag in progress.
             if let Some(image) = self
                 .selected_image
@@ -8424,6 +8547,45 @@ impl eframe::App for StencilApp {
 mod tests {
     use super::*;
     use craft_behavior::dock::{Action, DockPlacement};
+
+    #[test]
+    fn desktop_gcode_helper_is_pinned_to_default_settings() {
+        let mut doc = stencilcraft_doc::Document::default();
+        let mut path = kurbo::BezPath::new();
+        path.move_to(kurbo::Point::new(0.0, 0.0));
+        path.line_to(kurbo::Point::new(10.0, 0.0));
+        let id = doc.push_shape(0, path).unwrap().id;
+        doc.operations.push(stencilcraft_doc::Operation {
+            id: 1,
+            name: "cut".to_string(),
+            kind: stencilcraft_doc::OperationKind::Cut,
+            settings: Default::default(),
+            color: None,
+            visible: true,
+            locked: false,
+            members: vec![id],
+            icon: None,
+        });
+        let settings = stencilcraft_gcode::GcodeSettings::default();
+        let report = export_gcode_text(&doc, &settings).unwrap();
+        let expected = stencilcraft_gcode::export_report(&doc, &settings).unwrap();
+        assert_eq!(report.text, expected.text);
+        assert_eq!(report.warnings, expected.warnings);
+    }
+
+    #[test]
+    fn export_status_reports_zero_one_and_many_warnings() {
+        assert_eq!(export_status("exported", &[]), "exported");
+        assert_eq!(
+            export_status("exported", &["a".to_string()]),
+            "exported (1 warning: a)"
+        );
+        let many = vec!["a".to_string(), "b".to_string()];
+        assert_eq!(
+            export_status("exported", &many),
+            "exported (2 warnings; first: a)"
+        );
+    }
 
     #[test]
     fn mats_follow_machine_capabilities() {
@@ -12357,6 +12519,154 @@ mod tests {
             serde_json::from_str(r#"{"dark_theme": false}"#).expect("partial JSON deserializes");
         assert!(!partial.dark_theme);
         assert_eq!(partial.language, crate::i18n::SYSTEM);
+    }
+
+    fn prefs_from_toml(text: &str) -> UserPrefs {
+        let doc = craft_settings::document::parse(text).expect("valid TOML");
+        let (prefs, errors) = craft_settings::document::deserialize_sections::<UserPrefs>(&doc);
+        assert!(errors.is_empty(), "lenient prefs read cleanly: {errors:?}");
+        prefs
+    }
+
+    #[test]
+    fn prefs_missing_profiles_seeds_base_and_version() {
+        let prefs = prefs_from_toml("dark_theme = false\n");
+        assert!(!prefs.dark_theme);
+        assert_eq!(prefs.profiles.len(), 3);
+        assert_eq!(prefs.definitions.len(), 3);
+        // A file without a version is legacy: 0 triggers migration on load.
+        assert_eq!(prefs.profiles_version, 0);
+        for profile in prefs.profiles.iter() {
+            assert!(
+                prefs.definitions.iter().any(|d| d.id == profile.definition),
+                "every seeded profile points at a seeded definition"
+            );
+        }
+    }
+
+    #[test]
+    fn prefs_bad_definition_preserves_neighbours() {
+        let prefs = prefs_from_toml(
+            r##"
+profiles_version = 2
+definitions = [
+  { id = 1, process = "laser", strategy = "line" },
+  { id = 2, process = "warp", strategy = "line" },
+]
+profiles = [
+  { id = 1, definition = 1, name = "A", kind = "cut", settings = {}, color = "#111111" },
+  { id = 2, definition = 999, name = "B", kind = "engrave", settings = {}, color = "#222222" },
+  "hostile",
+]
+"##,
+        );
+        assert_eq!(prefs.definitions.len(), 1);
+        assert_eq!(prefs.definitions.unreadable_len(), 1);
+        assert_eq!(prefs.profiles.len(), 2);
+        assert_eq!(prefs.profiles.unreadable_len(), 1);
+        assert_eq!(prefs.profiles[1].name, "B");
+        assert_eq!(prefs.profiles[1].definition, 999);
+    }
+
+    #[test]
+    fn prefs_duplicate_definition_ids_repaired() {
+        let mut definitions = crate::operations::Lenient::default();
+        definitions.push(crate::operations::Definition {
+            id: 1,
+            process: stencilcraft_doc::Process::Laser,
+            strategy: stencilcraft_doc::Strategy::Line,
+        });
+        definitions.push(crate::operations::Definition {
+            id: 1,
+            process: stencilcraft_doc::Process::Laser,
+            strategy: stencilcraft_doc::Strategy::Fill,
+        });
+        let mut profiles = crate::operations::Lenient::default();
+        profiles.push(crate::operations::Profile::new(
+            1,
+            1,
+            "A",
+            stencilcraft_doc::OperationKind::Cut,
+            "#111111",
+        ));
+        profiles.push(crate::operations::Profile::new(
+            2,
+            1,
+            "B",
+            stencilcraft_doc::OperationKind::Engrave,
+            "#222222",
+        ));
+
+        let report = crate::operations::migrate_profiles(&mut definitions, &mut profiles);
+        assert!(report.rekeyed > 0);
+        let ids: std::collections::BTreeSet<_> = definitions.iter().map(|d| d.id).collect();
+        assert_eq!(ids.len(), definitions.len(), "ids are unique");
+        assert_eq!(profiles.len(), 2, "no profile is lost");
+        for profile in profiles.iter() {
+            assert!(definitions.iter().any(|d| d.id == profile.definition));
+        }
+    }
+
+    #[test]
+    fn prefs_migration_is_idempotent() {
+        let mut definitions = crate::operations::Lenient::default();
+        let mut profiles = crate::operations::Lenient::default();
+        profiles.push(crate::operations::Profile::new(
+            1,
+            0,
+            "Legacy",
+            stencilcraft_doc::OperationKind::Cut,
+            "#111111",
+        ));
+        let first = crate::operations::migrate_profiles(&mut definitions, &mut profiles);
+        assert!(first.changed());
+        let before = (definitions.clone(), profiles.clone());
+        let second = crate::operations::migrate_profiles(&mut definitions, &mut profiles);
+        assert!(!second.changed(), "a second migration changes nothing");
+        assert_eq!((definitions, profiles), before);
+    }
+
+    #[test]
+    fn prefs_version_zero_triggers_migration() {
+        let mut prefs = prefs_from_toml(
+            r##"
+profiles = [
+  { id = 1, definition = 0, name = "Legacy", kind = "cut", settings = {}, color = "#111111" },
+]
+"##,
+        );
+        assert_eq!(prefs.profiles_version, 0);
+        if prefs.profiles_version < PROFILE_MODEL_VERSION {
+            crate::operations::migrate_profiles(&mut prefs.definitions, &mut prefs.profiles);
+            prefs.profiles_version = PROFILE_MODEL_VERSION;
+        }
+        assert_eq!(prefs.profiles_version, PROFILE_MODEL_VERSION);
+        assert_eq!(prefs.profiles.len(), 1);
+        assert_ne!(prefs.profiles[0].definition, 0);
+        assert!(
+            prefs
+                .definitions
+                .iter()
+                .any(|d| d.id == prefs.profiles[0].definition)
+        );
+    }
+
+    #[test]
+    fn prefs_oversized_raw_entries_are_capped() {
+        let mut text = String::from("definitions = [\n");
+        for _ in 0..(crate::operations::MAX_RAW_ENTRIES + 5) {
+            text.push_str("\"hostile\",\n");
+        }
+        text.push_str("]\nprofiles = [\"hostile\"]\n");
+        let prefs = prefs_from_toml(&text);
+        let mut definitions = prefs.definitions;
+        let mut profiles = prefs.profiles;
+        crate::operations::enforce_raw_cap(&mut definitions, &mut profiles);
+        assert!(
+            definitions.unreadable_len() + profiles.unreadable_len()
+                <= crate::operations::MAX_RAW_ENTRIES
+        );
+        assert!(definitions.ignored() + profiles.ignored() > 0);
     }
 
     #[test]

@@ -58,10 +58,21 @@ clean-room posture for studying Silhouette Studio and Cricut Design Space.
    ramp, and the `M4`/`M3` laser-mode switch are settable (`--feed`, `--power`,
    `--engrave-power`, `--passes`, `--ramp`, `--laser-mode`, and the same knobs on
    `export.gcode`); rapids are always emitted with the beam off, and closed contours
-   return to their start point. Missing: a material/machine preset table (the right
+   return to their start point. Per-operation power, speed and passes override those
+   export defaults when set (zero power or speed, and passes equal to 1, mean not set;
+   an operation set to passes 1 cannot override an explicit passes of 3). Under ADR 0003
+   policy 2A, operations whose tool has no G-code driver (Score on a creaser, Draw on a
+   pen, Punch, PrintThenCut) are skipped with one warning each and never burned as laser
+   passes; Fill, Perforate, KissCut and DieCut emit today's contour until their strategies
+   exist; passes above 10 are clamped with a warning. Profiles are GUI-only (no
+   control-channel or MCP method), a gap against AGENTS rule 14. Missing: a material/machine preset table (the right
    numbers for a diode on 3 mm ply are the operator's, not a guess), separate
    first/last-pass settings, Z-based knife/plotter mode with per-pass depth, lead-in
    and lead-out, and corner power compensation on acceleration-limited machines.
+   **Local ownership:** the Grbl writer and reply parsers live in `crates/gcode`
+   (`writer`, `grbl`) alongside the preview parser, so the dialect can be validated and
+   developed in one crate; `crates/machine` encodes through `stencilcraft-gcode`. Moving
+   the settled writer back to craft-libs remains a future option, not a Phase 3 blocker.
 5. **DXF**: layers carry operation colours (red cut, blue engrave; hidden layers are
    written with a negative index, the DXF "layer off" convention) so CAM tools that
    sort by colour do the right thing. Import reads LINE, LWPOLYLINE (bulges), POLYLINE,
@@ -292,6 +303,12 @@ clean-room posture for studying Silhouette Studio and Cricut Design Space.
     and `app.screenshot` falls back to a 96 dpi document render, but that render has no
     window chrome, selection or kerf preview, and edits still cannot be applied until the
     window draws again (the headless session could run them off the UI thread).
+
+51. **G-code preview**: the desktop's G-code Preview panel and the CLI's `run --preview`
+    show a static per-operation legend plus the emitted polylines in each operation's
+    colour, refreshed after edits with a short debounce. Missing (Phase 4): travel and
+    order animation, pass stepping, tabs/overcut/focus overlays, a time estimate and
+    machine extents.
 
 The menu-bar placement and proposed engine command for each of these is in
 [`menu-map.md`](menu-map.md).

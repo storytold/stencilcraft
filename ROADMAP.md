@@ -99,6 +99,12 @@ Completed items should be marked here only when behavior is usable end-to-end.
 
 ## Progress log
 
+- 2026-12-04 — Kerf: growing contours now go through VectorCraft's path offsetter like
+  shrinking ones, from the source curves rather than their flattening; the local vertex
+  offsetter is gone. A slot narrower than twice the offset now closes instead of crossing
+  itself. Measured (`stencilcraft-cli run --apply-kerf 0.3`, best of 3×10, release): herbs
+  label 31 → 21 ms, rosette 15 → 23 ms, other examples unchanged at 4 ms with byte-identical
+  output; detailed examples differ only by sub-pixel edge shifts at 300 dpi.
 - 2026-12-04 — craft-libs moved to current `main` (351401b8). Silhouette Studio colours are
   read as R, G, B (craft-libs#3745); the 2026-11-03 B, G, R reading came from a VM capture
   that swapped red and blue, and the colour sample is renamed to its real colours

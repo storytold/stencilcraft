@@ -18,6 +18,7 @@ mod job;
 pub mod machines;
 mod mats;
 mod print;
+mod voxel;
 
 pub use job::{
     AfterJob, CutBy, CutJob, CutOp, CutOrder, Feed, GroupSetting, JobOptions, MatJob, Origin,
@@ -25,7 +26,8 @@ pub use job::{
 };
 pub use machines::{MACHINES, MachineProfile, MarkStyle, MatSize, Roll, machine};
 pub use mats::{
-    MatKey, MatLayout, MatOptions, MatPlan, PageOptions, Placement, layout_mats, nest_on_page,
+    MatKey, MatLayout, MatOptions, MatPlan, NestAlgorithm, NestOutcome, PageOptions, Placement,
+    layout_mats, nest_on_page,
 };
 pub use print::{
     PrintItem, PrintOptions, PrintSheet, art_area, print_sheets, registration_marks, sheet_to_png,

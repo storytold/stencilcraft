@@ -277,7 +277,8 @@ fn sub(label: &str, children: Vec<MenuEntry<A>>) -> MenuEntry<A> {
 
 const SEP: MenuEntry<A> = MenuEntry::Separator;
 
-/// The whole menu bar for the app's current state. Help stays last (the bar's help search).
+/// The whole menu bar for the app's current state. View, Window and Help close the bar, as
+/// macOS expects; Help stays last (the bar's help search).
 pub fn build(app: &StencilApp) -> Vec<MenuItem<A>> {
     vec![
         MenuItem::submenu("File", file(app)),
@@ -286,9 +287,9 @@ pub fn build(app: &StencilApp) -> Vec<MenuItem<A>> {
         MenuItem::submenu("Type", type_menu(app)),
         MenuItem::submenu("Select", select(app)),
         MenuItem::submenu("Effect", effect(app)),
+        MenuItem::submenu("Machine", machine(app)),
         MenuItem::submenu("View", view(app)),
         MenuItem::submenu("Window", panels(app)),
-        MenuItem::submenu("Machine", machine(app)),
         MenuItem::submenu("Help", help()),
     ]
 }
@@ -1591,7 +1592,7 @@ mod tests {
         assert_eq!(
             names,
             [
-                "File", "Edit", "Object", "Type", "Select", "Effect", "View", "Window", "Machine",
+                "File", "Edit", "Object", "Type", "Select", "Effect", "Machine", "View", "Window",
                 "Help"
             ]
         );

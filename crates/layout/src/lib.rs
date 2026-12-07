@@ -84,18 +84,9 @@ fn polygon(path: &BezPath) -> Vec<Point> {
         .collect()
 }
 
-fn point_in_polygon(p: Point, poly: &[Point]) -> bool {
-    let mut inside = false;
-    let n = poly.len();
-    for i in 0..n {
-        let (Some(a), Some(b)) = (poly.get(i), poly.get((i + n - 1) % n)) else {
-            continue;
-        };
-        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
-            inside = !inside;
-        }
-    }
-    inside
+/// Whether `p` lies inside the closed contour `c` (even-odd, on the exact curves).
+fn contains(c: &BezPath, p: Point) -> bool {
+    vectorcraft_geom::hit::fill_contains(c, vectorcraft_geom::FillRule::EvenOdd, p)
 }
 
 /// How many other closed contours enclose each contour (open contours are 0 and enclose
@@ -119,7 +110,7 @@ pub fn nesting_depths(contours: &[BezPath]) -> Vec<usize> {
             polys
                 .iter()
                 .enumerate()
-                .filter(|(j, (closed, other, ob))| {
+                .filter(|(j, (closed, _, ob))| {
                     *j != i
                         && *closed
                         && ob.x0 <= bounds.x0
@@ -127,7 +118,7 @@ pub fn nesting_depths(contours: &[BezPath]) -> Vec<usize> {
                         && ob.x1 >= bounds.x1
                         && ob.y1 >= bounds.y1
                         && ob.area() > bounds.area()
-                        && point_in_polygon(*probe, other)
+                        && contours.get(*j).is_some_and(|c| contains(c, *probe))
                 })
                 .count()
         })
@@ -157,10 +148,7 @@ pub fn split_regions(path: &BezPath) -> Vec<BezPath> {
         let probe = polygon(hole).first().copied().unwrap_or_default();
         // The innermost enclosing outer: the one at depth d - 1 that contains the hole.
         if let Some((_, outer)) = regions.iter_mut().find(|(o, _)| {
-            depths.get(*o) == Some(&(d - 1))
-                && contours
-                    .get(*o)
-                    .is_some_and(|c| point_in_polygon(probe, &polygon(c)))
+            depths.get(*o) == Some(&(d - 1)) && contours.get(*o).is_some_and(|c| contains(c, probe))
         }) {
             outer.extend(hole.iter());
         }

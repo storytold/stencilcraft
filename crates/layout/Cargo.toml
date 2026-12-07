@@ -16,6 +16,7 @@ stencilcraft-kerf = { workspace = true }
 craft-file-import = { workspace = true }
 craft-raster-codecs = { workspace = true }
 tiny-skia = "0.12"
+vectorcraft-geom = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }

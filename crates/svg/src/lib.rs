@@ -46,7 +46,6 @@ fn ensure_operation(
 }
 use stencilcraft_geom::{Polyline, path_to_polylines};
 
-use craft_svg::paths::Kind as _;
 use craft_svg::write::{Attribute as SvgAttribute, Element as SvgElement, Scene as SvgScene};
 
 #[derive(Debug, thiserror::Error)]
@@ -462,15 +461,17 @@ pub fn export_print_and_cut(doc: &Document) -> Result<String, SvgError> {
     .write_fixed_view_box())
 }
 
-#[derive(Debug, Clone, Copy)]
-struct SvgKind(CutStyle);
-impl Default for SvgKind {
-    fn default() -> Self {
-        Self(CutStyle::Cut)
-    }
-}
+/// The production kind an element declares or inherits; `None` when nothing above it
+/// declares one, so a declaration shows as a kind that differs from its parent's.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct SvgKind(Option<CutStyle>);
+/// `data-group` written by [`export`], reused as the group id so an export→import round
+/// trip preserves group identity.
+const DATA_GROUP: craft_svg::paths::GroupAttribute =
+    craft_svg::paths::GroupAttribute::unqualified("data-group");
 impl craft_svg::paths::Kind for SvgKind {
     const PROPERTIES: &'static [&'static str] = &["data-kind"];
+    const GROUP_ATTRIBUTES: &'static [craft_svg::paths::GroupAttribute] = &[DATA_GROUP];
     fn of(style: &craft_svg::paths::StyleMap, class: &str) -> Option<Self> {
         let kind = style.get("data-kind").map(String::as_str);
         if kind == Some("engrave")
@@ -478,13 +479,13 @@ impl craft_svg::paths::Kind for SvgKind {
                 .split_ascii_whitespace()
                 .any(|c| c == "stencilcraft-engrave")
         {
-            Some(Self(CutStyle::Engrave))
+            Some(Self(Some(CutStyle::Engrave)))
         } else if kind == Some("cut")
             || class
                 .split_ascii_whitespace()
                 .any(|c| c == "stencilcraft-cut")
         {
-            Some(Self(CutStyle::Cut))
+            Some(Self(Some(CutStyle::Cut)))
         } else {
             None
         }
@@ -607,7 +608,7 @@ pub fn import_with_warnings_policy(
             });
         pending.push(Some(PendingShape {
             path,
-            style: shape.kind.0,
+            style: shape.kind.0.unwrap_or(CutStyle::Cut),
             color,
             layer: shape.layer.clone(),
         }));
@@ -619,7 +620,7 @@ pub fn import_with_warnings_policy(
     let operation_hints = if policy.legacy_style_operations {
         let shape_ids = build_legacy_layers(&mut doc, &pending)?;
         // Even legacy layer mapping must not flatten ordinary nested artwork groups.
-        let _ = attach_groups(&mut doc, svg, &shape_ids);
+        let _ = attach_groups(&mut doc, &imported, &shape_ids);
         Vec::new()
     } else {
         // Geometry-preserving import (GEO-01): shapes land unassigned, `<g>` nesting
@@ -648,7 +649,7 @@ pub fn import_with_warnings_policy(
             });
             shape_ids.push(Some(id));
         }
-        attach_groups(&mut doc, svg, &shape_ids)
+        attach_groups(&mut doc, &imported, &shape_ids)
     };
 
     for shape in &doc.shapes {
@@ -720,338 +721,119 @@ fn build_legacy_layers(
     Ok(ids)
 }
 
-/// One `<g>` seen while walking the source tree, in document order (parents first).
-struct WalkGroup {
-    name: String,
-    /// `data-group` written by [`export`], reused as the group id so an export→import
-    /// round trip preserves group identity.
-    data_group: Option<u64>,
-    parent: Option<usize>,
+/// A group's display name: its Inkscape label, else its id, else `group-N` by position.
+fn group_name(group: &craft_svg::paths::Group<SvgKind>, index: usize) -> String {
+    [&group.label, &group.source_id]
+        .into_iter()
+        .flatten()
+        .find(|s| !s.is_empty())
+        .cloned()
+        .unwrap_or_else(|| format!("group-{}", index + 1))
 }
 
-#[derive(Clone, Default)]
-struct WalkState {
-    /// Inherited subset of the computed style the walk tracks: presentation attributes
-    /// and inline declarations only (CSS-driven hiding can desynchronize the walk; the
-    /// caller then skips grouping rather than misassign members).
-    props: HashMap<String, String>,
-}
-
-const WALK_MAX_DEPTH: usize = 128;
-const WALK_MAX_VISITS: usize = 1_000_000;
-
-/// The result of walking the source tree: the `<g>` skeleton, one leaf chain (group
-/// indices, outermost first) per shape the shared importer emits, and the declared
-/// production kinds as `(group chain, style)` hints.
-#[derive(Default)]
-struct GroupWalk {
-    groups: Vec<WalkGroup>,
-    leaves: Vec<Vec<usize>>,
-    hints: Vec<(Vec<usize>, CutStyle)>,
-}
-
-/// Best-effort reconstruction of the source `<g>` tree.
-fn walk_groups(svg: &str) -> GroupWalk {
-    let mut walk = GroupWalk {
-        groups: Vec::new(),
-        leaves: Vec::new(),
-        hints: Vec::new(),
-    };
-    let Ok(xml) = roxmltree::Document::parse(svg) else {
-        return walk;
-    };
-    let root = xml.root_element();
-    let mut id_index: HashMap<String, roxmltree::Node> = HashMap::new();
-    let mut nodes = 0usize;
-    for node in root.descendants() {
-        nodes += 1;
-        if nodes > craft_svg::paths::MAX_SVG_NODES {
-            return GroupWalk::default();
-        }
-        if let Some(id) = node.attribute("id") {
-            id_index.entry(id.to_string()).or_insert(node);
-        }
-    }
-    let mut ref_stack: Vec<String> = Vec::new();
-    let mut visits = 0usize;
-    walk_node(
-        root,
-        &id_index,
-        &mut ref_stack,
-        &mut visits,
-        &mut walk,
-        Vec::new(),
-        WalkState::default(),
-        0,
-    );
-    walk
-}
-
-#[allow(clippy::too_many_arguments)]
-fn walk_node(
-    node: roxmltree::Node,
-    id_index: &HashMap<String, roxmltree::Node>,
-    ref_stack: &mut Vec<String>,
-    visits: &mut usize,
-    walk: &mut GroupWalk,
-    chain: Vec<usize>,
-    inherited: WalkState,
-    depth: usize,
-) {
-    *visits += 1;
-    if depth > WALK_MAX_DEPTH || *visits > WALK_MAX_VISITS {
-        return;
-    }
-    let tag = node.tag_name().name();
-    // Not drawable content unless instantiated via `<use>`.
-    if matches!(
-        tag,
-        "defs" | "symbol" | "clipPath" | "mask" | "pattern" | "marker"
-    ) {
-        return;
-    }
-    // The node's own declarations decide whether it *declares* a production kind
-    // (a hint); everything else inherits down the tree.
-    let mut own: HashMap<String, String> = HashMap::new();
-    if let Some(value) = node.attribute("data-kind") {
-        own.insert("data-kind".to_string(), value.to_string());
-    }
-    if let Some(inline) = node.attribute("style") {
-        for declaration in inline.split(';') {
-            if let Some((key, value)) = declaration.split_once(':')
-                && key.trim() == "data-kind"
-            {
-                own.insert(key.trim().to_string(), value.trim().to_string());
-            }
-        }
-    }
-    let class = node.attribute("class").unwrap_or("");
-    let declared = SvgKind::of(&own, class).map(|kind| kind.0);
-    let mut props = inherited.props.clone();
-    for key in ["data-kind", "display", "visibility", "fill", "stroke"] {
-        if let Some(value) = node.attribute(key) {
-            props.insert(key.to_string(), value.to_string());
-        }
-    }
-    if let Some(inline) = node.attribute("style") {
-        for declaration in inline.split(';') {
-            if let Some((key, value)) = declaration.split_once(':') {
-                props.insert(key.trim().to_string(), value.trim().to_string());
-            }
-        }
-    }
-    let state = WalkState {
-        props: props.clone(),
-    };
-    let display_none = props.get("display").is_some_and(|v| v == "none")
-        || (props.get("stroke").is_some_and(|v| v == "none")
-            && props.get("fill").is_some_and(|v| v == "none"));
-    let visibility_hidden = props
-        .get("visibility")
-        .is_some_and(|v| v == "hidden" || v == "collapse");
-
-    if tag == "g" {
-        let name = node
-            .attribute("id")
-            .map(str::to_string)
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| format!("group-{}", walk.groups.len() + 1));
-        let data_group = node
-            .attribute("data-group")
-            .and_then(|value| value.parse::<u64>().ok());
-        let index = walk.groups.len();
-        walk.groups.push(WalkGroup {
-            name,
-            data_group,
-            parent: chain.last().copied(),
-        });
-        if let Some(kind) = declared {
-            let mut path = chain.clone();
-            path.push(index);
-            walk.hints.push((path, kind));
-        }
-        let mut child_chain = chain;
-        child_chain.push(index);
-        for child in node.children().filter(|n| n.is_element()) {
-            walk_node(
-                child,
-                id_index,
-                ref_stack,
-                visits,
-                walk,
-                child_chain.clone(),
-                state.clone(),
-                depth + 1,
-            );
-        }
-        return;
-    }
-    if tag == "use" {
-        if !display_none
-            && let Some(href) = node
-                .attribute("href")
-                .or_else(|| node.attribute(("http://www.w3.org/1999/xlink", "href")))
-            && let Some(id) = href.strip_prefix('#').filter(|s| !s.is_empty())
-            && !ref_stack.iter().any(|active| active == id)
-            && let Some(target) = id_index.get(id)
-        {
-            let target_tag = target.tag_name().name();
-            if matches!(
-                target_tag,
-                "g" | "symbol"
-                    | "path"
-                    | "rect"
-                    | "circle"
-                    | "ellipse"
-                    | "line"
-                    | "polyline"
-                    | "polygon"
-            ) {
-                ref_stack.push(id.to_string());
-                if target_tag == "g" || target_tag == "symbol" {
-                    // Each instance of a reused `<g>` is its own group at the use site;
-                    // a `<symbol>` instantiates its children without a group of its own.
-                    let mut child_chain = chain;
-                    if target_tag == "g" {
-                        let name = target
-                            .attribute("id")
-                            .map(str::to_string)
-                            .filter(|s| !s.is_empty())
-                            .unwrap_or_else(|| format!("group-{}", walk.groups.len() + 1));
-                        let data_group = target
-                            .attribute("data-group")
-                            .and_then(|value| value.parse::<u64>().ok());
-                        let index = walk.groups.len();
-                        walk.groups.push(WalkGroup {
-                            name,
-                            data_group,
-                            parent: child_chain.last().copied(),
-                        });
-                        let mut target_props = HashMap::new();
-                        for key in ["data-kind", "display", "visibility", "fill", "stroke"] {
-                            if let Some(value) = target.attribute(key) {
-                                target_props.insert(key.to_string(), value.to_string());
-                            }
-                        }
-                        child_chain.push(index);
-                        if let Some(kind) =
-                            SvgKind::of(&target_props, target.attribute("class").unwrap_or(""))
-                        {
-                            walk.hints.push((child_chain.clone(), kind.0));
-                        }
-                    }
-                    for child in target.children().filter(|n| n.is_element()) {
-                        walk_node(
-                            child,
-                            id_index,
-                            ref_stack,
-                            visits,
-                            walk,
-                            child_chain.clone(),
-                            state.clone(),
-                            depth + 1,
-                        );
-                    }
-                } else {
-                    walk_node(
-                        *target,
-                        id_index,
-                        ref_stack,
-                        visits,
-                        walk,
-                        chain,
-                        state,
-                        depth + 1,
-                    );
-                }
-                ref_stack.pop();
-            }
-        }
-        return;
-    }
-    if tag == "text" {
-        return;
-    }
-    if matches!(
-        tag,
-        "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon"
-    ) && !display_none
-        && !visibility_hidden
+/// The chain of group indices from the outermost group down to `innermost`.
+fn group_chain(
+    groups: &[craft_svg::paths::Group<SvgKind>],
+    innermost: Option<usize>,
+) -> Vec<usize> {
+    let mut chain = Vec::new();
+    let mut at = innermost;
+    // Parents precede children, so a chain is never longer than the group list.
+    while let Some(index) = at
+        && chain.len() < groups.len()
     {
-        if let Some(kind) = declared {
-            walk.hints.push((chain.clone(), kind));
-        }
-        walk.leaves.push(chain);
-        return;
+        chain.push(index);
+        at = groups.get(index).and_then(|g| g.parent);
     }
-    for child in node.children().filter(|n| n.is_element()) {
-        walk_node(
-            child,
-            id_index,
-            ref_stack,
-            visits,
-            walk,
-            chain.clone(),
-            state.clone(),
-            depth + 1,
-        );
-    }
+    chain.reverse();
+    chain
 }
 
-/// Build `doc.groups` from the walked source tree and turn declared styling into
-/// operation hints. When the walk's leaf count does not match the shapes the shared
-/// importer emitted (CSS-driven hiding can desynchronize it), grouping is skipped and
-/// only the hints are returned.
-fn attach_groups(doc: &mut Document, svg: &str, shape_ids: &[Option<u64>]) -> Vec<OperationHint> {
-    let walk = walk_groups(svg);
-    let groups = &walk.groups;
-    let mut hints = Vec::new();
-    for (chain, kind) in &walk.hints {
-        let group_path = chain
+/// Build `doc.groups` from the importer's source group tree and turn declared styling
+/// into operation hints. `shape_ids` pairs each imported shape with its document shape,
+/// `None` where clipping removed it.
+fn attach_groups(
+    doc: &mut Document,
+    imported: &craft_svg::paths::Imported<SvgKind>,
+    shape_ids: &[Option<u64>],
+) -> Vec<OperationHint> {
+    let groups = &imported.groups;
+    let kind_of_group =
+        |index: Option<usize>| index.and_then(|i| groups.get(i)).and_then(|g| g.kind.0);
+    let path_names = |chain: &[usize]| -> Vec<String> {
+        chain
             .iter()
-            .filter_map(|&i| groups.get(i).map(|g| g.name.clone()))
-            .collect();
-        hints.push(OperationHint {
-            group_path,
-            operation: kind_of(*kind),
-        });
-    }
-    let leaves = &walk.leaves;
-    if leaves.len() != shape_ids.len() {
-        return hints;
-    }
-    // Keep only groups that hold at least one shape, directly or nested.
-    let mut has_shape = vec![false; walk.groups.len()];
-    for (leaf, shape_id) in leaves.iter().zip(shape_ids) {
-        if shape_id.is_none() {
-            continue;
+            .filter_map(|&i| groups.get(i).map(|g| group_name(g, i)))
+            .collect()
+    };
+    // A group or shape declares a kind when it differs from what its parent passes down.
+    let mut hints = Vec::new();
+    for (index, group) in groups.iter().enumerate() {
+        if let Some(kind) = group.kind.0
+            && group.kind.0 != kind_of_group(group.parent)
+        {
+            hints.push(OperationHint {
+                group_path: path_names(&group_chain(groups, Some(index))),
+                operation: kind_of(kind),
+            });
         }
-        for &index in leaf {
-            if let Some(slot) = has_shape.get_mut(index) {
-                *slot = true;
+    }
+    for shape in &imported.shapes {
+        if let Some(kind) = shape.kind.0
+            && shape.kind.0 != kind_of_group(shape.group)
+        {
+            hints.push(OperationHint {
+                group_path: path_names(&group_chain(groups, shape.group)),
+                operation: kind_of(kind),
+            });
+        }
+    }
+    // The document nests groups at most MAX_GROUP_DEPTH deep: deeper groups are not kept,
+    // and their shapes join the deepest kept ancestor ("home") instead of failing the import.
+    let mut depth = vec![0usize; groups.len()];
+    for (index, group) in groups.iter().enumerate() {
+        // Parents precede children, so a parent's depth is already known.
+        depth[index] = group
+            .parent
+            .and_then(|p| depth.get(p))
+            .map_or(0, |d| d.saturating_add(1));
+    }
+    let max_depth = stencilcraft_doc::canvas::MAX_GROUP_DEPTH;
+    let home = |mut at: Option<usize>| {
+        while let Some(index) = at
+            && depth.get(index).is_some_and(|d| *d >= max_depth)
+        {
+            at = groups.get(index).and_then(|g| g.parent);
+        }
+        at
+    };
+    let homes: Vec<Option<usize>> = imported.shapes.iter().map(|s| home(s.group)).collect();
+    // Keep only groups that still hold a shape after clipping, directly or nested.
+    let mut has_shape = vec![false; groups.len()];
+    for (home, id) in homes.iter().zip(shape_ids) {
+        if id.is_some() {
+            for index in group_chain(groups, *home) {
+                if let Some(slot) = has_shape.get_mut(index) {
+                    *slot = true;
+                }
             }
-        }
-    }
-    let mut remap: Vec<Option<usize>> = Vec::with_capacity(walk.groups.len());
-    let mut kept = 0usize;
-    for (index, _) in groups.iter().enumerate() {
-        if has_shape[index] {
-            remap.push(Some(kept));
-            kept += 1;
-        } else {
-            remap.push(None);
         }
     }
     // Allocate document group ids, preferring the exported `data-group` id (first
     // pass) so an export→import round trip preserves group identity.
     let mut used: BTreeSet<u64> = BTreeSet::new();
     let mut next_id = doc.next_group_id();
-    let mut id_of = vec![0u64; walk.groups.len()];
+    let mut id_of = vec![0u64; groups.len()];
     for (index, group) in groups.iter().enumerate() {
-        if remap[index].is_none() {
+        if !has_shape[index] {
             continue;
         }
-        if let Some(data_group) = group.data_group
+        let data_group = group
+            .attributes
+            .iter()
+            .find(|item| item.attribute == DATA_GROUP)
+            .and_then(|item| item.value.parse::<u64>().ok());
+        if let Some(data_group) = data_group
             && data_group != 0
             && data_group < u64::MAX
             && used.insert(data_group)
@@ -1059,8 +841,8 @@ fn attach_groups(doc: &mut Document, svg: &str, shape_ids: &[Option<u64>]) -> Ve
             id_of[index] = data_group;
         }
     }
-    for (index, _) in groups.iter().enumerate() {
-        if remap[index].is_none() || id_of[index] != 0 {
+    for index in 0..groups.len() {
+        if !has_shape[index] || id_of[index] != 0 {
             continue;
         }
         while used.contains(&next_id) {
@@ -1070,33 +852,37 @@ fn attach_groups(doc: &mut Document, svg: &str, shape_ids: &[Option<u64>]) -> Ve
         id_of[index] = next_id;
         next_id = next_id.saturating_add(1);
     }
-    // Parents are created before their children (pre-order walk), so pushing in index
-    // order satisfies the "member group exists" invariant.
+    // Members in one pass each: child groups first, then direct shapes, in source order.
+    let mut children: Vec<Vec<GroupChild>> = vec![Vec::new(); groups.len()];
     for (index, group) in groups.iter().enumerate() {
-        let Some(new_index) = remap[index] else {
-            continue;
-        };
-        let mut children: Vec<GroupChild> = Vec::new();
-        for (child, child_group) in groups.iter().enumerate() {
-            if child_group.parent == Some(index) && remap[child].is_some() {
-                children.push(GroupChild::Group(id_of[child]));
-            }
+        if has_shape[index]
+            && let Some(parent) = group.parent
+            && let Some(list) = children.get_mut(parent)
+        {
+            list.push(GroupChild::Group(id_of[index]));
         }
-        for (leaf, shape_id) in leaves.iter().zip(shape_ids) {
-            let Some(id) = shape_id else { continue };
-            let mapped: Vec<usize> = leaf.iter().filter_map(|&i| remap[i]).collect();
-            if mapped.last() == Some(&new_index) {
-                children.push(GroupChild::Shape(*id));
-            }
+    }
+    for (home, id) in homes.iter().zip(shape_ids) {
+        if let (Some(index), Some(id)) = (home, id)
+            && let Some(list) = children.get_mut(*index)
+        {
+            list.push(GroupChild::Shape(*id));
         }
-        doc.groups.push(Group {
-            id: id_of[index],
-            name: group.name.clone(),
-            children,
-        });
+    }
+    // Parents precede their children in the importer's list, so pushing in index order
+    // satisfies the "member group exists" invariant.
+    for (index, (group, members)) in groups.iter().zip(children).enumerate() {
+        if has_shape[index] {
+            doc.groups.push(Group {
+                id: id_of[index],
+                name: group_name(group, index),
+                children: members,
+            });
+        }
     }
     hints
 }
+
 pub fn polylines_of(bez: &BezPath) -> Vec<Polyline> {
     path_to_polylines(bez, stencilcraft_geom::DEFAULT_FLATTEN_STEPS)
 }
@@ -1124,6 +910,57 @@ mod tests_group_walk {
         assert_eq!(imported.operation_hints.len(), 1);
         assert_eq!(imported.operation_hints[0].operation, OperationKind::Cut);
         assert_eq!(imported.operation_hints[0].group_path.len(), 1);
+    }
+
+    /// A shape hidden by a stylesheet rule used to put a separate XML walk out of step
+    /// with the importer, and every group was dropped.
+    #[test]
+    fn groups_survive_shapes_hidden_by_a_stylesheet() {
+        let imported = import_with_warnings(
+            r#"<svg><style>.gone { display: none; }</style>
+               <g id="outer"><path class="gone" d="M 0 0 L 1 0 L 1 1 Z"/>
+                 <g id="inner"><path d="M 0 0 L 5 0 L 5 5 Z"/></g>
+               </g>
+               <path d="M 9 9 L 12 9 L 12 12 Z"/></svg>"#,
+            "styled.svg",
+        )
+        .unwrap();
+        let doc = imported.document;
+        assert_eq!(doc.shape_count(), 2);
+        let names: Vec<&str> = doc.groups.iter().map(|g| g.name.as_str()).collect();
+        assert_eq!(names, ["outer", "inner"]);
+        let inner = doc.groups[1].id;
+        assert_eq!(doc.groups[0].children, vec![GroupChild::Group(inner)]);
+        assert_eq!(doc.groups[1].children.len(), 1);
+    }
+
+    /// Nesting past the document's group depth used to fail the whole import.
+    #[test]
+    fn groups_deeper_than_the_document_allows_keep_their_shapes() {
+        let levels = stencilcraft_doc::canvas::MAX_GROUP_DEPTH + 6;
+        let svg = format!(
+            "<svg>{}<path d=\"M 0 0 L 5 0 L 5 5 Z\"/>{}</svg>",
+            "<g>".repeat(levels),
+            "</g>".repeat(levels)
+        );
+        let doc = import_with_warnings(&svg, "deep.svg").unwrap().document;
+        assert_eq!(doc.shape_count(), 1);
+        assert!(!doc.groups.is_empty());
+        assert!(doc.groups.len() < levels, "every level was kept");
+        let holders = doc
+            .groups
+            .iter()
+            .filter(|g| g.children.contains(&GroupChild::Shape(1)))
+            .count();
+        assert_eq!(holders, 1, "the shape sits in the deepest kept group");
+    }
+
+    #[test]
+    fn an_empty_inkscape_label_falls_back_to_the_id() {
+        let svg = r#"<svg xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape">
+            <g id="artwork" inkscape:label=""><path d="M 0 0 L 5 0 L 5 5 Z"/></g></svg>"#;
+        let doc = import_with_warnings(svg, "labels.svg").unwrap().document;
+        assert_eq!(doc.groups[0].name, "artwork");
     }
 }
 

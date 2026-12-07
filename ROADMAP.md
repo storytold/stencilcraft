@@ -16,7 +16,7 @@ edits shapes, previews kerf, saves/opens `.stencilcraft`.
 | Editing tools | working foundation | VectorCraft-backed ellipse, polygon, star, transforms, Pathfinder, alignment/distribution and journal-based undo/redo; StencilCraft retains its millimetre document metadata |
 | UI | working | Craft-suite desktop shell (`TitleBar`, `MenuBar`, `OptionsBar`, `ToolRail`, `Rulers`, `BezierOverlay`, `PenDraft`), canvas pan/zoom with Fit (F) and Center (C), layers & objects panel, click/box/lasso multi-select, Pathfinder, cached compensated kerf preview, persisted settings |
 | Agent surface | working | CLI `run`/MCP tools and legacy JSON-lines control; desktop `--control` drives the visible document; shared bounded JSON-RPC and MCP session envelopes |
-| Machine control | preliminary | 32-model catalog (Silhouette/Graphtec, Graphtec CE, generic GP-GL/HP-GL/DMPL), limit-checked encoders, `nusb` USB and Linux Bluetooth LE/Classic; Cameo 4 BLE firmware/status and blade-up movement verified, cutting unverified (docs/machine.md) |
+| Machine control | preliminary | 32-model catalog (Silhouette/Graphtec, Graphtec CE, generic GP-GL/HP-GL/DMPL), limit-checked encoders, `nusb` USB and Linux Bluetooth LE/Classic; Cameo 4 BLE firmware/status and blade-up movement verified on Linux, Cameo 5 BLE queries and a completed Test Cut verified on macOS, cut scale and origin wrong (#211) (docs/machine.md) |
 | Craft-libs & parity | integrated | `craft-ui`, `craft-theme`, `craft-window`, `craft-settings`, `craft-atomic` integrated across desktop app; design aligns with VectorCraft and laser/vinyl prep suites |
 | Platforms | preliminary | desktop native OK; wasm planned |
 
@@ -99,6 +99,37 @@ Completed items should be marked here only when behavior is usable end-to-end.
 
 ## Progress log
 
+- 2026-12-05 — Bluetooth LE on macOS: Make offers a Bluetooth LE connection and finds
+  cutters advertising nearby, through a CoreBluetooth transport (`btleplug`) beside the
+  Linux BlueZ one; Bluetooth was Linux only. Measured on a Cameo 5 (firmware V1.05,
+  macOS 27.2): discovery, connecting, the firmware, status and tool queries, and a Test Cut
+  that ran to completion once the link was held until the cutter stopped reporting busy
+  (dropping it after the last byte stopped the job at its first move). That cut had the
+  wrong scale and origin (#211). Windows still has no Bluetooth transport (#210).
+  Measured: `cargo xtask ci`.
+- 2026-12-04 — Shape picking, the lasso, and contour nesting in layout and machine jobs use
+  VectorCraft's hit testing (`vectorcraft_geom::hit`) instead of local ray casts and the
+  canvas's own segment distance; picking now measures the exact outline in millimetres
+  instead of a flattened copy in screen pixels. Kerf and the generators keep their ray casts:
+  they test every vertex or grid point, and the shared test was much slower there (kerf on
+  the herbs label 23 → 33 ms; a stipple fill 70 → 1,256 ms). Measured: `cargo xtask ci`;
+  timings release, best of repeated runs.
+- 2026-12-04 — SVG import takes `<g>` structure from craft-svg's importer
+  (storytold/craft-libs#4374) instead of a second XML walk; `roxmltree` is no longer a direct
+  dependency. Groups now survive shapes hidden by a stylesheet (the walk used to fall out of
+  step and drop them all), take an Inkscape label as their name, and kinds declared in
+  stylesheets become hints too. Measured: `cargo xtask ci`; new test
+  `groups_survive_shapes_hidden_by_a_stylesheet` fails on the walk.
+- 2026-12-04 — Kerf: growing contours now go through VectorCraft's path offsetter like
+  shrinking ones, from the source curves rather than their flattening; the local vertex
+  offsetter is gone. A slot narrower than twice the offset now closes instead of crossing
+  itself. Measured (`stencilcraft-cli run --apply-kerf 0.3`, best of 3×10, release): herbs
+  label 31 → 21 ms, rosette 15 → 23 ms, other examples unchanged at 4 ms with byte-identical
+  output; detailed examples differ only by sub-pixel edge shifts at 300 dpi.
+- 2026-12-04 — craft-libs moved to current `main` (351401b8). Silhouette Studio colours are
+  read as R, G, B (craft-libs#3745); the 2026-11-03 B, G, R reading came from a VM capture
+  that swapped red and blue, and the colour sample is renamed to its real colours
+  (`rect-1in-line-1b7cb8-fill-23a954`). Measured: `cargo xtask ci`.
 - 2026-11-30 — UI structure: the Geometry, Operations and Profiles UI code moved out of
   `apps/stencilcraft/src/main.rs` into feature modules (`rows`, `operation_actions`, `bulk`,
   `geometry_panel`, `operations_panel`, `profiles_panel`, `operation_popovers`,

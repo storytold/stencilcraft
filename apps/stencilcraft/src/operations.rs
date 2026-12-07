@@ -349,18 +349,6 @@ pub fn profile_differs(op: &stencilcraft_doc::Operation, profile: &Profile) -> b
 
 /// `#rrggbb` → egui colour; unparseable text falls back to the muted ink.
 pub fn profile_color(profile: &Profile) -> egui::Color32 {
-    let hex = profile.color.trim_start_matches('#');
-    if hex.len() != 6 {
-        return egui::Color32::from_rgb(0x9a, 0xa0, 0xa6);
-    }
-    u32::from_str_radix(hex, 16)
-        .ok()
-        .map(|v| {
-            egui::Color32::from_rgb(
-                ((v >> 16) & 0xff) as u8,
-                ((v >> 8) & 0xff) as u8,
-                (v & 0xff) as u8,
-            )
-        })
+    stencilcraft_ui_egui::parse_hex_colour(&profile.color)
         .unwrap_or(egui::Color32::from_rgb(0x9a, 0xa0, 0xa6))
 }

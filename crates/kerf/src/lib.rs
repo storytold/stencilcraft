@@ -3,16 +3,14 @@
 //! would sit on the drawn outline must therefore move outward by `kerf / 2` on
 //! outer contours and inward by `kerf / 2` on counters.
 //!
-//! Robustness limits (see `docs/gaps.md` 2): offsetting works on simple (non-self-
-//! intersecting) contours and is exact for convex ones; a join that would need a
-//! miter longer than the limit is bevelled instead of spiked. Corners can also be
-//! joined round or bevelled ([`JoinStyle`]), and [`offset_path`] takes a signed
-//! distance, so a negative one is an internal offset. A contour that shrinks goes through
-//! VectorCraft's path offsetter, so a feature thinner than twice the distance closes up
-//! (and a pinched neck splits the contour) instead of turning inside out; kerf compensation
-//! still cuts a hole narrower than the kerf on its drawn line. Counters are
-//! detected by point containment against the shape's other contours, not full
-//! winding algebra yet.
+//! Every contour moves through VectorCraft's path offsetter (see `docs/gaps.md` 2), to within
+//! its 1 µm stroking tolerance: a shrink closes up a feature thinner than twice the distance
+//! (and splits a pinched neck) instead of turning it inside out, and a grow merges a concavity
+//! narrower than twice the distance. Corners are joined miter (bevelled past the corner
+//! limit), round or bevel ([`JoinStyle`]); [`offset_path`] takes a signed distance, so a
+//! negative one is an internal offset. Kerf compensation still cuts a hole narrower than the
+//! kerf on its drawn line. Counters are detected by point containment against the shape's
+//! other contours, not full winding algebra yet.
 
 use kurbo::Point;
 use serde::{Deserialize, Serialize};
@@ -85,120 +83,6 @@ impl OffsetOptions {
         }
         Ok(())
     }
-}
-
-/// Offset one closed polygon by `delta` (positive = outward, no matter how the
-/// contour is wound). Returns the offset polygon with one vertex per input vertex.
-/// Corners are miter-joined, clamped to `miter_limit` × `|delta|` and bevelled
-/// beyond that. Degenerate edges (zero length) use either neighbour's normal.
-pub fn offset_closed_polygon(points: &[Point], delta: f64, miter_limit: f64) -> Vec<Point> {
-    offset_closed_polygon_with(
-        points,
-        delta,
-        &OffsetOptions {
-            join: JoinStyle::Miter,
-            miter_limit,
-        },
-    )
-}
-
-/// Largest angle one arc step of a round join may sweep (chord error under 0.5% of
-/// `|delta|`), and the most steps one corner may take.
-const ROUND_STEP: f64 = std::f64::consts::PI / 16.0;
-const ROUND_MAX_STEPS: usize = 32;
-
-/// [`offset_closed_polygon`] with a choice of join. Miter keeps one vertex per input
-/// vertex; round and bevel joins add vertices at the corners that open a gap.
-pub fn offset_closed_polygon_with(
-    points: &[Point],
-    delta: f64,
-    options: &OffsetOptions,
-) -> Vec<Point> {
-    let n = points.len();
-    if n < 3 || delta.abs() < 1e-12 {
-        return points.to_vec();
-    }
-    let limit = options.miter_limit.abs().max(1.0) * delta.abs();
-
-    // Outward unit normal per edge. For CCW winding (positive signed area, y up)
-    // the outward normal of edge e is (e.y, −e.x); CW winding flips it.
-    let face = if signed_area(points) > 0.0 { 1.0 } else { -1.0 };
-    let normals: Vec<(f64, f64)> = (0..n)
-        .map(|i| {
-            let a = points[i];
-            let b = points[(i + 1) % n];
-            let ex = b.x - a.x;
-            let ey = b.y - a.y;
-            let len = (ex * ex + ey * ey).sqrt();
-            if len < 1e-12 {
-                (0.0, 0.0)
-            } else {
-                (face * ey / len, -face * ex / len)
-            }
-        })
-        .collect();
-
-    let mut out = Vec::with_capacity(n);
-    for i in 0..n {
-        // The join of edges (i−1 → i) and (i → i+1) sits at vertex i; offset along
-        // the miter direction between the two adjacent edge normals.
-        let p = points[i];
-        let n_prev = normals[(i + n - 1) % n];
-        let n_cur = normals[i];
-        if n_cur.0 == 0.0 && n_cur.1 == 0.0 {
-            out.push(p);
-            continue;
-        }
-        // The normals turn with the edges; a turn of the same sign as face × delta
-        // pulls the two offset edges apart and leaves a gap to fill.
-        let turn = n_prev.0 * n_cur.1 - n_prev.1 * n_cur.0;
-        let opens_gap = (n_prev.0 != 0.0 || n_prev.1 != 0.0) && turn * face * delta > 1e-12;
-        if opens_gap && options.join != JoinStyle::Miter {
-            let (vx, vy) = (delta * n_prev.0, delta * n_prev.1);
-            out.push(Point::new(p.x + vx, p.y + vy));
-            if options.join == JoinStyle::Round {
-                let dot = n_prev.0 * n_cur.0 + n_prev.1 * n_cur.1;
-                let sweep = turn.atan2(dot);
-                let steps = ((sweep.abs() / ROUND_STEP).ceil() as usize).clamp(1, ROUND_MAX_STEPS);
-                for k in 1..steps {
-                    let (sin, cos) = (sweep * k as f64 / steps as f64).sin_cos();
-                    out.push(Point::new(
-                        p.x + vx * cos - vy * sin,
-                        p.y + vx * sin + vy * cos,
-                    ));
-                }
-            }
-            out.push(Point::new(p.x + delta * n_cur.0, p.y + delta * n_cur.1));
-            continue;
-        }
-        out.push(miter_point(p, n_prev, n_cur, delta, limit));
-    }
-    out
-}
-
-/// The mitered offset of corner `p`, bevelled to a single point past `limit`.
-fn miter_point(p: Point, n_prev: (f64, f64), n_cur: (f64, f64), delta: f64, limit: f64) -> Point {
-    let sum = (n_prev.0 + n_cur.0, n_prev.1 + n_cur.1);
-    let sum_len2 = sum.0 * sum.0 + sum.1 * sum.1;
-    if sum_len2 < 1e-18 {
-        // The adjacent normals cancel: no clean miter exists, so push straight
-        // out along the current edge's normal.
-        return Point::new(p.x + delta * n_cur.0, p.y + delta * n_cur.1);
-    }
-    // cos(θ/2) of the corner: the dot of the miter direction with either normal.
-    let sum_len = sum_len2.sqrt();
-    let cos_half = (sum.0 * n_cur.0 + sum.1 * n_cur.1) / sum_len;
-    if delta.abs() / cos_half.max(1e-9) > limit {
-        // Beyond the miter limit: bevel, pushing halfway between the two
-        // adjacent edge offsets.
-        let dx = (n_prev.0 + n_cur.0) * 0.5 * delta;
-        let dy = (n_prev.1 + n_cur.1) * 0.5 * delta;
-        return Point::new(p.x + dx, p.y + dy);
-    }
-    Point::new(
-        p.x + (sum.0 / sum_len) * delta / cos_half.max(1e-9),
-        p.y + (sum.1 / sum_len) * delta / cos_half.max(1e-9),
-    )
 }
 
 /// Apply kerf compensation to a document: every closed cut contour moves by
@@ -281,6 +165,18 @@ fn offset_shape_path(
     // A closed contour drawn back to its start before closing (as rectangles are) repeats
     // its first point; that zero-length edge would put an offset vertex on the original
     // corner, so repeated points are dropped first.
+    // One subpath per polyline: `Polyline::from_path` starts a new one at every move.
+    let mut subpaths: Vec<kurbo::BezPath> = Vec::new();
+    for el in path.elements() {
+        match el {
+            kurbo::PathEl::MoveTo(_) => subpaths.push(kurbo::BezPath::from_vec(vec![*el])),
+            _ => {
+                if let Some(last) = subpaths.last_mut() {
+                    last.push(*el);
+                }
+            }
+        }
+    }
     let lines: Vec<Polyline> = Polyline::from_path(path)
         .into_iter()
         .map(|mut pl| {
@@ -318,22 +214,19 @@ fn offset_shape_path(
             })
             .count();
         let signed = if depth % 2 == 1 { -delta } else { delta };
-        if signed < 0.0 {
-            // Shrinking can close up a feature thinner than twice the distance: the vertex
-            // offset would turn it inside out, so a shrink goes through the path offsetter,
-            // which removes what closes and splits a contour where a neck pinches shut.
-            let pieces = shrink_contour(&pl.points, signed, options);
-            if pieces.is_empty() && collapsed == Collapsed::KeepDrawn {
-                moved.push(pl.clone());
-            } else {
-                closed_up |= pieces.is_empty();
-                moved.extend(pieces);
-            }
+        // VectorCraft's offsetter resolves what a move closes up: a shrink removes a
+        // feature thinner than twice the distance and splits a pinched neck, a grow merges
+        // a concavity narrower than twice the distance.
+        // The source curves, not their flattening: fewer, exact segments for the offsetter.
+        let pieces = match subpaths.get(i) {
+            Some(ring) if signed.abs() >= 1e-12 => offset_ring(ring, signed, options),
+            _ => offset_contour(&pl.points, signed, options),
+        };
+        if pieces.is_empty() && collapsed == Collapsed::KeepDrawn {
+            moved.push(pl.clone());
         } else {
-            moved.push(Polyline {
-                points: offset_closed_polygon_with(&pl.points, signed, options),
-                closed: true,
-            });
+            closed_up |= pieces.is_empty();
+            moved.extend(pieces);
         }
     }
     // Rebuild as a polyline path: cut machines follow straight steps anyway, so
@@ -364,9 +257,16 @@ fn offset_shape_path(
     Ok(out)
 }
 
-/// The closed contour `points` moved inward by `-delta` (`delta < 0`): every piece left,
-/// none when the contour closes up entirely.
-fn shrink_contour(points: &[Point], delta: f64, options: &OffsetOptions) -> Vec<Polyline> {
+/// The closed contour `points` taken as a solid and moved by `delta` (positive grows,
+/// whichever way it winds): every piece left, none when it closes up entirely.
+fn offset_contour(points: &[Point], delta: f64, options: &OffsetOptions) -> Vec<Polyline> {
+    if delta.abs() < 1e-12 {
+        // A zero kerf leaves the contour as drawn (the offsetter would rotate its start).
+        return vec![Polyline {
+            points: points.to_vec(),
+            closed: true,
+        }];
+    }
     let mut ring = kurbo::BezPath::new();
     for (n, p) in points.iter().enumerate() {
         if n == 0 {
@@ -376,14 +276,17 @@ fn shrink_contour(points: &[Point], delta: f64, options: &OffsetOptions) -> Vec<
         }
     }
     ring.close_path();
-    // The offsetter takes the ring as a solid whichever way it winds: a negative distance
-    // shrinks it.
+    offset_ring(&ring, delta, options)
+}
+
+/// One closed subpath taken as a solid and moved by `delta` (non-zero), as polylines.
+fn offset_ring(ring: &kurbo::BezPath, delta: f64, options: &OffsetOptions) -> Vec<Polyline> {
     let join = match options.join {
         JoinStyle::Miter => vectorcraft_pathops::Join::Miter,
         JoinStyle::Round => vectorcraft_pathops::Join::Round,
         JoinStyle::Bevel => vectorcraft_pathops::Join::Bevel,
     };
-    let path = vectorcraft_geom::PathData::from_bezpath(&ring);
+    let path = vectorcraft_geom::PathData::from_bezpath(ring);
     let out =
         vectorcraft_pathops::offset_path(&path, delta, join, options.miter_limit).to_bezpath();
     Polyline::from_path(&out)
@@ -622,6 +525,24 @@ mod tests {
         doc.get_shape_mut(id).unwrap()
     }
 
+    /// The first contour of one closed polygon offset by `delta`.
+    fn ring_with(points: &[Point], delta: f64, options: &OffsetOptions) -> Vec<Point> {
+        offset_contour(points, delta, options)
+            .into_iter()
+            .next()
+            .map(|pl| pl.points)
+            .unwrap_or_default()
+    }
+
+    /// [`ring_with`] with a miter join.
+    fn ring(points: &[Point], delta: f64, miter_limit: f64) -> Vec<Point> {
+        let options = OffsetOptions {
+            join: JoinStyle::Miter,
+            miter_limit,
+        };
+        ring_with(points, delta, &options)
+    }
+
     fn square(size: f64) -> Vec<Point> {
         vec![
             Point::new(0.0, 0.0),
@@ -644,7 +565,7 @@ mod tests {
     #[test]
     fn expand_square_keeps_count_and_grows() {
         let before = square(10.0);
-        let after = offset_closed_polygon(&before, 0.5, 4.0);
+        let after = ring(&before, 0.5, 4.0);
         assert_eq!(after.len(), 4);
         let b0 = bounds_of_points(&before).unwrap();
         let b1 = bounds_of_points(&after).unwrap();
@@ -657,7 +578,7 @@ mod tests {
 
     #[test]
     fn shrink_square_shrinks() {
-        let after = offset_closed_polygon(&square(10.0), -0.5, 4.0);
+        let after = ring(&square(10.0), -0.5, 4.0);
         let b1 = bounds_of_points(&after).unwrap();
         assert!((b1.width() - 9.0).abs() < 1e-9, "{b1:?}");
     }
@@ -666,7 +587,7 @@ mod tests {
     fn grows_regardless_of_winding() {
         let mut winding_flipped = square(10.0);
         winding_flipped.reverse();
-        let after = offset_closed_polygon(&winding_flipped, 0.5, 4.0);
+        let after = ring(&winding_flipped, 0.5, 4.0);
         let b1 = bounds_of_points(&after).unwrap();
         assert!((b1.width() - 11.0).abs() < 1e-9, "{b1:?}");
     }
@@ -679,7 +600,7 @@ mod tests {
             Point::new(10.0, 0.0),
             Point::new(0.0, 0.001),
         ];
-        let after = offset_closed_polygon(&wedge, 1.0, 4.0);
+        let after = ring(&wedge, 1.0, 4.0);
         let b = bounds_of_points(&after).unwrap();
         assert!(b.width() < 16.0, "miter blew up: {b:?}");
     }
@@ -689,8 +610,9 @@ mod tests {
         let mut pts = square(10.0);
         pts.insert(1, Point::new(3.0, 0.0));
         pts.insert(2, Point::new(3.0 + 1e-10, 0.0));
-        let after = offset_closed_polygon(&pts, 0.25, 4.0);
-        assert_eq!(after.len(), pts.len());
+        let after = ring(&pts, 0.25, 4.0);
+        let grown = bounds_of_points(&after).unwrap();
+        assert!((grown.width() - 10.5).abs() < 1e-6, "{grown:?}");
     }
 
     #[test]
@@ -1009,15 +931,42 @@ mod tests {
     }
 
     #[test]
-    fn miter_stays_the_default_and_matches_the_old_entry_point() {
+    fn growing_closes_a_slot_narrower_than_twice_the_distance() {
+        // A 10 × 10 block with a 0.4 mm slot cut down from the top to y = 2.
+        let slotted = [
+            Point::new(0.0, 0.0),
+            Point::new(10.0, 0.0),
+            Point::new(10.0, 10.0),
+            Point::new(5.2, 10.0),
+            Point::new(5.2, 2.0),
+            Point::new(4.8, 2.0),
+            Point::new(4.8, 10.0),
+            Point::new(0.0, 10.0),
+        ];
+        let mut path = kurbo::BezPath::new();
+        for (n, p) in slotted.iter().enumerate() {
+            if n == 0 {
+                path.move_to(*p);
+            } else {
+                path.line_to(*p);
+            }
+        }
+        path.close_path();
+        let grown =
+            Polyline::from_path(&offset_path(&path, 0.5, &OffsetOptions::default()).unwrap());
+        assert_eq!(grown.len(), 1, "one outline, no slivers: {grown:?}");
+        let outline = &grown[0].points;
+        assert!(
+            in_ring(&Point::new(5.0, 6.0), outline),
+            "the slot stayed open"
+        );
+        assert!(signed_area(outline).abs() > 11.0 * 11.0 - 1e-3);
+    }
+
+    #[test]
+    fn miter_stays_the_default() {
         assert_eq!(OffsetOptions::default().join, JoinStyle::Miter);
         assert_eq!(OffsetOptions::default().miter_limit, 4.0);
-        for polygon in convex_polygons() {
-            assert_eq!(
-                offset_closed_polygon_with(&polygon, 0.7, &OffsetOptions::default()),
-                offset_closed_polygon(&polygon, 0.7, 4.0)
-            );
-        }
     }
 
     #[test]
@@ -1025,7 +974,7 @@ mod tests {
         for polygon in convex_polygons() {
             let mut previous = signed_area(&polygon).abs();
             for distance in [0.05, 0.2, 0.6, 1.0, 2.5, 6.0] {
-                let out = offset_closed_polygon_with(&polygon, distance, &with(JoinStyle::Round));
+                let out = ring_with(&polygon, distance, &with(JoinStyle::Round));
                 let area = signed_area(&out).abs();
                 assert!(area > previous, "d={distance}: {area} <= {previous}");
                 previous = area;
@@ -1044,15 +993,17 @@ mod tests {
                         join,
                         miter_limit: 1e6,
                     };
-                    signed_area(&offset_closed_polygon_with(&polygon, distance, &options)).abs()
+                    signed_area(&ring_with(&polygon, distance, &options)).abs()
                 };
                 let (miter, round, bevel) = (
                     area(JoinStyle::Miter),
                     area(JoinStyle::Round),
                     area(JoinStyle::Bevel),
                 );
-                assert!(round <= miter + 1e-9, "round {round} > miter {miter}");
-                assert!(bevel <= round + 1e-9, "bevel {bevel} > round {round}");
+                // The stroker fits joins to within STROKE_TOL (1 µm) along the outline.
+                let slack = 1e-3 * (perimeter(&polygon) + std::f64::consts::TAU * distance);
+                assert!(round <= miter + slack, "round {round} > miter {miter}");
+                assert!(bevel <= round + slack, "bevel {bevel} > round {round}");
             }
         }
     }
@@ -1060,7 +1011,7 @@ mod tests {
     #[test]
     fn round_join_square_matches_the_rounded_rectangle() {
         let (size, d) = (10.0, 2.0);
-        let out = offset_closed_polygon_with(&square(size), d, &with(JoinStyle::Round));
+        let out = ring_with(&square(size), d, &with(JoinStyle::Round));
         let b = bounds_of_points(&out).unwrap();
         assert!((b.width() - (size + 2.0 * d)).abs() < 1e-9, "{b:?}");
         // Every arc vertex sits exactly d from its corner.
@@ -1070,7 +1021,7 @@ mod tests {
             (area - expected).abs() / expected < 0.005,
             "{area} vs {expected}"
         );
-        let bevel = offset_closed_polygon_with(&square(size), d, &with(JoinStyle::Bevel));
+        let bevel = ring_with(&square(size), d, &with(JoinStyle::Bevel));
         assert_eq!(bevel.len(), 8, "two vertices per bevelled corner");
         let bevel_area = size * size + 4.0 * size * d + 2.0 * d * d;
         assert!((signed_area(&bevel).abs() - bevel_area).abs() < 1e-9);
@@ -1079,10 +1030,11 @@ mod tests {
     #[test]
     fn corner_limit_controls_when_a_miter_is_clipped() {
         // A 90° corner needs a miter of √2 × d: a limit of 1.2 clips it, 1.5 keeps it.
-        let clipped = offset_closed_polygon(&square(10.0), 1.0, 1.2);
-        let kept = offset_closed_polygon(&square(10.0), 1.0, 1.5);
-        assert!(bounds_of_points(&clipped).unwrap().width() < 12.0 - 1e-6);
-        assert!((bounds_of_points(&kept).unwrap().width() - 12.0).abs() < 1e-9);
+        let clipped = ring(&square(10.0), 1.0, 1.2);
+        let kept = ring(&square(10.0), 1.0, 1.5);
+        // A clipped miter is bevelled: the corners are cut, the edges keep their offset.
+        assert!(signed_area(&clipped).abs() < signed_area(&kept).abs() - 1e-6);
+        assert!((signed_area(&kept).abs() - 144.0).abs() < 1e-6);
     }
 
     #[test]
@@ -1115,16 +1067,22 @@ mod tests {
             Point::new(10.0, 20.0),
             Point::new(0.0, 20.0),
         ];
-        let miter = offset_closed_polygon_with(&l_shape, -1.0, &with(JoinStyle::Miter));
-        let round = offset_closed_polygon_with(&l_shape, -1.0, &with(JoinStyle::Round));
+        let miter = ring_with(&l_shape, -1.0, &with(JoinStyle::Miter));
+        let round = ring_with(&l_shape, -1.0, &with(JoinStyle::Round));
         assert_eq!(miter.len(), 6);
         assert!(round.len() > 6);
         // The miter point overshoots into the material; the arc keeps exactly 1 mm
         // from the corner, so the round result is the larger (exact) shrink.
         assert!(signed_area(&round).abs() > signed_area(&miter).abs());
-        for point in &round[3..round.len() - 2] {
-            let to_corner = (*point - Point::new(10.0, 10.0)).hypot();
-            assert!((to_corner - 1.0).abs() < 1e-9, "{point:?}");
+        // Every vertex near the reflex corner is on the arc (a miter would put one at √2).
+        let near: Vec<f64> = round
+            .iter()
+            .map(|point| (*point - Point::new(10.0, 10.0)).hypot())
+            .filter(|to_corner| *to_corner < 1.2)
+            .collect();
+        assert!(near.len() >= 2, "no arc at the reflex corner: {round:?}");
+        for to_corner in near {
+            assert!((to_corner - 1.0).abs() < 1e-3, "{to_corner}");
         }
     }
 

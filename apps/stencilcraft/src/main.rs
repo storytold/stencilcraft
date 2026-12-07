@@ -2023,7 +2023,6 @@ const FULL_PANELS: &[WorkspacePanel] = &[
     WorkspacePanel::Contour,
     WorkspacePanel::Library,
     WorkspacePanel::Glyphs,
-    WorkspacePanel::FillColor,
     WorkspacePanel::LineStyle,
     WorkspacePanel::SelectByColor,
     WorkspacePanel::History,
@@ -2042,7 +2041,6 @@ const FULL_PANELS: &[WorkspacePanel] = &[
 /// Transform, Replicate, Text Style).
 const STARTER_PANELS: &[WorkspacePanel] = &[
     WorkspacePanel::PageSetup,
-    WorkspacePanel::FillColor,
     WorkspacePanel::LineStyle,
     WorkspacePanel::Trace,
     WorkspacePanel::Transform,
@@ -2063,9 +2061,18 @@ fn workspace_with(strip: Vec<WorkspacePanel>) -> Arc<Workspace<WorkspacePanel>> 
             DockEdge::End,
             vec![
                 Column::new(vec![
-                    Group::new(vec![WorkspacePanel::Inspector, WorkspacePanel::Geometry], 1),
-                    Group::new(vec![WorkspacePanel::Operations], 0),
-                    Group::new(vec![WorkspacePanel::Profiles], 0),
+                    Group::new(
+                        vec![
+                            WorkspacePanel::Inspector,
+                            WorkspacePanel::Geometry,
+                            WorkspacePanel::FillColor,
+                        ],
+                        1,
+                    ),
+                    Group::new(
+                        vec![WorkspacePanel::Operations, WorkspacePanel::Profiles],
+                        0,
+                    ),
                     // Silhouette's right-hand panel strip.
                     Group::new(strip, 0),
                 ])
@@ -6016,7 +6023,14 @@ impl StencilApp {
                     outcome = stencilcraft_engine::Engine::new(doc)
                         .run(Command::Hardware(command))
                         .map_err(|e| e.to_string());
-                    if outcome.is_err() {
+                    // A job the cutter did not confirm stops the queue, so a later row's
+                    // success cannot replace its result.
+                    let unconfirmed = matches!(
+                        &outcome,
+                        Ok(stencilcraft_engine::Effect::Hardware(value))
+                            if value["finished"].as_bool() == Some(false)
+                    );
+                    if outcome.is_err() || unconfirmed {
                         break;
                     }
                 }
@@ -6148,8 +6162,15 @@ impl StencilApp {
                         self.send.summary = Some(if value["sent"].as_bool() == Some(true) {
                             let mut lines = vec![
                                 format!("Sent {bytes} bytes to the cutter."),
-                                "Sending finished; physical cutting may still be in progress."
-                                    .into(),
+                                i18n::t(match value["finished"].as_bool() {
+                                    Some(true) => "The cutter reports that it has finished.",
+                                    Some(false) => {
+                                        "The cutter did not confirm that it had finished; check the cutter."
+                                    }
+                                    None => {
+                                        "Sending finished; physical cutting may still be in progress."
+                                    }
+                                }),
                             ];
                             lines.extend(firmware.map(|f| format!("Machine firmware: {f}")));
                             lines
@@ -6193,14 +6214,18 @@ impl StencilApp {
                 response.scroll_to_me(Some(egui::Align::TOP));
             }
         }
-        #[cfg(all(feature = "bluetooth", target_os = "linux"))]
+        #[cfg(all(feature = "bluetooth", any(target_os = "linux", target_os = "macos")))]
         {
             let previous = self.send.connection_mode;
+            // Bluetooth Classic (RFCOMM) has a Linux transport only.
+            #[cfg(target_os = "linux")]
             let connections = [
                 Entry::new(0, "USB"),
                 Entry::new(1, "Bluetooth LE"),
                 Entry::new(2, "Bluetooth Classic"),
             ];
+            #[cfg(not(target_os = "linux"))]
+            let connections = [Entry::new(0, "USB"), Entry::new(1, "Bluetooth LE")];
             let _ = Select::new(
                 "Connection",
                 Bind::bound(&mut self.send.connection_mode),
@@ -6240,7 +6265,13 @@ impl StencilApp {
         } else {
             let (label, command) = if self.send.connection_mode == 1 {
                 (
-                    "Find paired Bluetooth cutters",
+                    // Linux lists the cutters paired in system settings; macOS listens
+                    // for the ones advertising nearby.
+                    if cfg!(target_os = "linux") {
+                        "Find paired Bluetooth cutters"
+                    } else {
+                        "Find Bluetooth cutters"
+                    },
                     stencilcraft_engine::HardwareCommand::BluetoothDevices,
                 )
             } else {
@@ -6249,7 +6280,11 @@ impl StencilApp {
                     stencilcraft_engine::HardwareCommand::Devices,
                 )
             };
-            if Button::new(label).id_salt("send-find").show(ui).clicked() {
+            if Button::new(i18n::t(label))
+                .id_salt("send-find")
+                .show(ui)
+                .clicked()
+            {
                 self.start_hardware(command, ui.ctx().clone());
             }
             let devices: Vec<Entry<String>> = self
@@ -8617,6 +8652,27 @@ mod tests {
 
         assert!(app.send_mode);
         assert_eq!(app.workspace, properties_forward);
+    }
+
+    #[test]
+    fn fill_color_is_docked_alongside_geometry_without_being_active() {
+        for workspace in [default_workspace(), starter_workspace()] {
+            let layout = workspace.layout();
+            let fill = layout
+                .place(&WorkspacePanel::FillColor)
+                .expect("Fill Color is docked");
+            let group = layout.group(&fill).expect("Fill Color is in a dock group");
+            assert!(group.panels.contains(&WorkspacePanel::Inspector));
+            assert_eq!(group.active_panel(), Some(&WorkspacePanel::Geometry));
+            let profiles = layout
+                .place(&WorkspacePanel::Profiles)
+                .expect("Profiles is docked");
+            let group = layout
+                .group(&profiles)
+                .expect("Profiles is in a dock group");
+            assert_eq!(group.active_panel(), Some(&WorkspacePanel::Operations));
+            assert!(workspace.validate().is_ok());
+        }
     }
 
     #[test]

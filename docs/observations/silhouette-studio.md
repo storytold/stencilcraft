@@ -2,6 +2,8 @@
 
 Notes from driving Silhouette Studio (Basic edition, Windows 11 VM) through its normal UI, in our own words. See the clean-room posture in [`../reference-apps.md`](../reference-apps.md). The app version each session was made against is noted in the section headings.
 
+Colour caution (2026-12-04): the screen captures of the 2026-11-02 and 2026-11-03 VM sessions swapped red and blue, so a colour those sections describe by eye ("blue", "red") may be the other one; numbers Studio printed, such as Select by Color labels, are right. The 2026-11-23 and later sessions on hardware are not affected.
+
 ## Interface tour (2026-11-02, SS 5.0.539 Basic)
 
 - Launch: splash "Initializing", then Home screen: top menu (File Edit View Panels Object Help); dark top bar with Home icon, "Starter mode" toggle, DESIGN / STORE / LIBRARY / SEND tabs. Home shows "New Document" carousel, Recent Library Files, News & Updates feed.
@@ -125,7 +127,7 @@ This build shows no STORE tab: the top bar has DESIGN / LIBRARY / SEND only.
 - View > Registration Marks… (Ctrl+F3) = the Print & Cut panel. Enabling it draws on the page: a filled black square at top-left, L-shaped corner brackets at top-right and bottom-left (Type 1 style, 3 marks), a hatched no-design zone along the top band and round each mark, and a blue inner rectangle = printable/cuttable area inside the marks. More Settings (expands): mark style Default (corners pointing out) | Inverted; per-edge Left / Top / Right / Bottom Inset (0.625 in each, sliders + fields). Restore Defaults; Print; Enable Print Bleed + Bleed Radius 0.050 in (disabled until bleed on).
 - Panels > Select by Color: mode toggle By Line | By Fill; a list of the document's colours (empty on an empty page); Options: Include Groups (on), Only Shapes on Media (on).
 - Right-click on a selected shape (context menu): Undo <action name> ("Undo Create 3 Shapes") / Redo (greyed "Nothing to Redo") | Cut, Copy, Paste, Paste in Front, Duplicate, Delete | Flip Horizontally, Flip Vertically | Edit Points, Weld, Offset | Group, Ungroup (greyed when not applicable) | Send to Back, Bring to Front, Bring Forward, Send Backward. Undo/redo items name the action.
-- Select by Color, By Line, after drawing a default rectangle: one row, a blue swatch labelled "RGB (255,0,0)" (label channel order appears swapped vs the swatch; display quirk). Default new-shape line colour is blue.
+- Select by Color, By Line, after drawing a default rectangle: one row, a swatch labelled "RGB (255,0,0)", seen as blue. Correction (2026-12-04): the label is right and the VM's screen capture swapped red and blue; the default new-shape line colour is red (FF0000).
 - Select-tool options bar with a shape selected: fill swatch, line swatch, line weight pt; W/H (in) with lock; X/Y (in) with reference-point picker; then align, centre, group/ungroup, arrange (4), weld, replicate/star, 3D-ish (offset?) and delete (X) icons.
 - Object > Mirror: Flip Horizontally, Flip Vertically.
 - Object > Rotate: Rotate by 45° Clockwise, by 90° Clockwise, by 180°, by 45° Counter Clockwise, by 90° Counter Clockwise | Rotate to 0°, 90°, 180°, 270°.
@@ -135,7 +137,7 @@ This build shows no STORE tab: the top bar has DESIGN / LIBRARY / SEND only.
 - Object > Align: Align Center-Middle | Align Left/Center/Right | Align Top/Middle/Bottom | Space Horizontally/Vertically (greyed with <3? shapes) | Center to Page. Align items stay enabled with a single shape selected.
 - Selection hit-test: clicking inside an unfilled (outline-only) shape does NOT select it; you must click its outline.
 - Rotated objects: W/H in the options bar keep the unrotated (object-local) size; X/Y report the axis-aligned bounding box's top-left (1in square at 1,1 rotated 45° -> X=Y=0.793). Selection handles and dimension callouts rotate with the object.
-- Select by Color labels colours in B,G,R order: an ochre swatch (184,124,27) reads 'RGB (27,124,184)', a green (84,169,35) reads 'RGB (35,169,84)', the default blue line reads 'RGB (255,0,0)'. Swatches themselves are correct. (Display bug; our UI should label R,G,B.)
+- Select by Color labels: a swatch seen as ochre (184,124,27) reads 'RGB (27,124,184)', one seen as green (84,169,35) reads 'RGB (35,169,84)', the default line, seen as blue, reads 'RGB (255,0,0)'. Correction (2026-12-04): the labels are right and the VM's screen capture swapped red and blue; the file stores the labelled R,G,B values (docs/formats/silhouette-studio.md, Colours).
 - Page Setup: typing Custom Width 10 / Height 7 switches Media Size to 'Custom' and auto-selects Landscape (orientation follows W>H); the canvas re-zooms and the mat shows a 1-inch grid with numbered rulers along its edges beyond the page.
 - File > New (Ctrl+N) inherits the page setup of the last document (a new tab after a 10x7 custom page opened at 10x7).
 - Multi-selection: callouts show the combined bounds (1.924 in) but the options-bar W/H show a single object's size (0.700) — X/Y show the combined top-left. With 2+ selected the bar adds an align-centres icon.
@@ -155,7 +157,7 @@ Driven over RDP on a physical Windows 11 Pro machine (Intel HD P530; OpenGL is r
 - Trace › Advanced: High Pass (Off) 0.00, Low Pass (Off) 0.00, Scale 10, Trace Quality a 5-stop slider Low…Max (middle default, hint "a healthy balance between speed and memory consumption"), and **Trace Preview Display: Solid Fill | Outline**. Outline dims the image and draws the would-be cut lines in yellow.
 - Trace result: one **compound path** of red, unfilled, 0.00 pt lines; the source image is kept unchanged underneath. Four shapes became one selection W 1.740 × H 0.968 in at X 0.130, Y 0.267 — within about 0.003 in of the source pixel edges at 300 dpi (slightly outside). After tracing, the trace area is cleared and the panel greys out again. No colour/multi-layer trace option exists in Basic.
 - Send tab, no machine connected: unchanged from 5.0.539. The machine picker lists only the default ("CAMEO 5 (Default)"); no Send, Test, Load/Unload or calibration controls are shown until a machine is connected, so those stay unobserved. The Send gear menu is the same as 5.0.539 (no calibration entry).
-- Send preview line colours: Tool 1 lines are drawn **red** and Tool 2 **blue** (the overlay buttons' icons use the same colours). This is the reverse of the 5.0.539 note above; unverified whether the version changed it or the earlier note was swapped.
+- Send preview line colours: Tool 1 lines are drawn **red** and Tool 2 **blue** (the overlay buttons' icons use the same colours). This is the reverse of the 5.0.539 note above, whose VM capture swapped red and blue (see the colour caution at the top).
 
 ## Drawing and point-editing tools (2026-11-24, SS 5.0.556 Basic)
 

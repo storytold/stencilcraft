@@ -331,16 +331,17 @@ fn is_closed(path: &[(f64, f64)]) -> bool {
     path.len() > 2 && path.first() == path.last()
 }
 
-/// Even-odd point-in-polygon test.
+/// Even-odd point-in-polygon test against the polyline `poly`, closed back to its start.
 fn point_in(p: (f64, f64), poly: &[(f64, f64)]) -> bool {
-    let mut inside = false;
-    for w in poly.windows(2) {
-        let [a, b] = w else { continue };
-        if (a.1 > p.1) != (b.1 > p.1) && p.0 < a.0 + (p.1 - a.1) * (b.0 - a.0) / (b.1 - a.1) {
-            inside = !inside;
+    let mut ring = vectorcraft_geom::BezPath::new();
+    for (n, &(x, y)) in poly.iter().enumerate() {
+        if n == 0 {
+            ring.move_to((x, y));
+        } else {
+            ring.line_to((x, y));
         }
     }
-    inside
+    vectorcraft_geom::hit::fill_contains(&ring, vectorcraft_geom::FillRule::EvenOdd, p.into())
 }
 
 /// `outer` is closed and encloses `inner` (strict bbox containment plus the

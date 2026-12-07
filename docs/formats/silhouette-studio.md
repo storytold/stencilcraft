@@ -43,7 +43,7 @@ was saved again in SS 5.0.539 on a Tiny11 VM, each one checked on screen before 
 | --- | --- | --- |
 | `rect-1in-at-1-1.studio3` | `e3f0bdb7…6e0ea6` | rectangle W 1 H 1 at X 1 Y 1 in, 12 × 12 in page |
 | `rect-1in-rot45.studio3` | `800e5703…556ab7` | the same, Object › Rotate › 45° clockwise (bar shows X = Y = 0.793) |
-| `rect-1in-line-b87c1b-fill-54a923.studio3` | `443ef256…67f333` | the same, line #b87c1b, fill #54a923 |
+| `rect-1in-line-1b7cb8-fill-23a954.studio3` | `443ef256…67f333` | the same, line #1b7cb8, fill #23a954 (named `…-b87c1b-fill-54a923` before 2026-12-04; see Colours) |
 | `line-1-1-to-3-2.studio3` | `e6e5d0e0…f54fe9` | one straight line from (1, 1) to (3, 2) in |
 | `page-10x7in-empty.studio3` | `b6abd77e…c4322a` | empty custom 10 × 7 in page (landscape) |
 | `two-rects.studio3` | `bcb3d3e5…8e6c79` | two 0.7 in squares, 10 × 7 in page, selection X 2.097 Y 0.706 W 1.924 |
@@ -161,17 +161,21 @@ k+1 × contour:
 
 ### Colours
 
-Diff of `rect-1in-at-1-1` against `rect-1in-line-b87c1b-fill-54a923` (tag **C2**):
+Diff of `rect-1in-at-1-1` against `rect-1in-line-1b7cb8-fill-23a954` (tag **C2**):
 
 - In the object's style record, before its outline, the line colour is four f32 in
-  **B, G, R, A** order: `0.1059 0.4863 0.7216 1.0` for #b87c1b. The default line
-  colour is blue. (C2)
+  **R, G, B, A** order: `0.1059 0.4863 0.7216 1.0` for #1b7cb8. The default line
+  colour is red (`1 0 0 1`). (C2)
 - After the corner-style strings (`"rounded"`), a byte `00` (no fill) becomes `01`, then
-  four f32 B, G, R, A follow: `0.1373 0.6627 0.3294 1.0` for #54a923. (C2)
-- The cut-settings key table names colours as hex strings, also BGR: `@line:FF0000`
-  (the default blue line) becomes `@line:1B7CB8`, and `@fill:none` becomes
+  four f32 R, G, B, A follow: `0.1373 0.6627 0.3294 1.0` for #23a954. (C2)
+- The cut-settings key table names the same colours as hex strings: `@line:FF0000`
+  (the default red line) becomes `@line:1B7CB8`, and `@fill:none` becomes
   `@fill:23A954`. These keys are what Send › "Cut by Line/Fill Color" rows refer to. (C2)
-- This BGR order matches the app's own Select by Color labels, which print B, G, R.
+- Correction (2026-12-04): this section first read the floats as B, G, R, A. The floats,
+  the `@line:`/`@fill:` keys and Select by Color's labels all agree on R, G, B; only the
+  colours as seen on the 2026-11-03 VM screen were swapped, as a capture that exchanges
+  red and blue would show them. craft-silhouette-studio reads R, G, B since
+  storytold/craft-libs#3745, which checked written files by opening them in SS 5.0.556.
 
 The reader puts each shape on a cut layer per line colour (named `Line #rrggbb`, with the
 layer colour set), the way Send › Cut by Line Color groups lines. It finds an object's

@@ -1578,17 +1578,10 @@ pub fn paint_texture_quad(
     painter.add(egui::Shape::mesh(mesh));
 }
 
-/// A `#rrggbb` colour, if well formed.
+/// A `#rrggbb` (or `#rgb`) colour, if well formed.
 pub fn parse_hex_colour(hex: &str) -> Option<egui::Color32> {
-    let hex = hex.strip_prefix('#')?;
-    if hex.len() != 6 || !hex.is_ascii() {
-        return None;
-    }
-    let byte = |i: usize| {
-        hex.get(i..i + 2)
-            .and_then(|h| u8::from_str_radix(h, 16).ok())
-    };
-    Some(egui::Color32::from_rgb(byte(0)?, byte(2)?, byte(4)?))
+    let [r, g, b] = stencilcraft_doc::canvas::parse_hex_color(hex)?;
+    Some(egui::Color32::from_rgb(r, g, b))
 }
 
 /// Most pixel rows one fill paints (a huge zoomed shape is filled over its visible part only).
@@ -1764,28 +1757,39 @@ fn segment_crosses_rect(a: egui::Pos2, b: egui::Pos2, rect: egui::Rect) -> bool 
     true
 }
 
+/// The lasso as a closed path in screen coordinates; `None` with fewer than 3 points or a
+/// non-finite one.
+fn lasso_path(polygon: &[egui::Pos2]) -> Option<kurbo::BezPath> {
+    if polygon.len() < 3 || polygon.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()) {
+        return None;
+    }
+    let mut path = kurbo::BezPath::new();
+    for (n, p) in polygon.iter().enumerate() {
+        let p = (f64::from(p.x), f64::from(p.y));
+        if n == 0 {
+            path.move_to(p);
+        } else {
+            path.line_to(p);
+        }
+    }
+    path.close_path();
+    Some(path)
+}
+
+/// Whether the screen point lies inside a lasso path, by the even-odd rule.
+fn in_lasso(lasso: &kurbo::BezPath, point: egui::Pos2) -> bool {
+    point.x.is_finite()
+        && point.y.is_finite()
+        && vectorcraft_geom::hit::fill_contains(
+            lasso,
+            vectorcraft_geom::FillRule::EvenOdd,
+            kurbo::Point::new(f64::from(point.x), f64::from(point.y)),
+        )
+}
+
 /// The even-odd point-in-lasso test in screen coordinates.
 pub fn point_in_lasso(point: egui::Pos2, polygon: &[egui::Pos2]) -> bool {
-    if polygon.len() < 3 || !point.x.is_finite() || !point.y.is_finite() {
-        return false;
-    }
-    let mut inside = false;
-    let mut previous = polygon.len() - 1;
-
-    for current in 0..polygon.len() {
-        let a = polygon[current];
-        let b = polygon[previous];
-        if !a.x.is_finite() || !a.y.is_finite() || !b.x.is_finite() || !b.y.is_finite() {
-            return false;
-        }
-        if (a.y > point.y) != (b.y > point.y)
-            && point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x
-        {
-            inside = !inside;
-        }
-        previous = current;
-    }
-    inside
+    lasso_path(polygon).is_some_and(|lasso| in_lasso(&lasso, point))
 }
 
 /// Select shape bounds by lasso containment or intersection with the polygon's
@@ -1818,6 +1822,9 @@ pub fn select_shapes_in_lasso(
                     egui::pos2(rect.max.x.max(point.x), rect.max.y.max(point.y)),
                 )
             });
+    let Some(lasso) = lasso_path(polygon) else {
+        return Vec::new();
+    };
     let candidates = select_shapes_in_rect(doc, view, bounds, SelectionMode::Intersect);
     candidates
         .into_iter()
@@ -1836,13 +1843,11 @@ pub fn select_shapes_in_lasso(
             ];
             let screen_corners = corners.map(|point| view.world_to_screen(point));
             match mode {
-                SelectionMode::Contain => screen_corners
-                    .iter()
-                    .all(|point| point_in_lasso(*point, polygon)),
+                SelectionMode::Contain => {
+                    screen_corners.iter().all(|point| in_lasso(&lasso, *point))
+                }
                 SelectionMode::Intersect => {
-                    screen_corners
-                        .iter()
-                        .any(|point| point_in_lasso(*point, polygon))
+                    screen_corners.iter().any(|point| in_lasso(&lasso, *point))
                         || polygon.iter().any(|point| {
                             egui::Rect::from_two_pos(screen_corners[0], screen_corners[2])
                                 .contains(*point)
@@ -2021,7 +2026,14 @@ pub fn hit_test_shape(
     if !pointer.x.is_finite() || !pointer.y.is_finite() || !tolerance_px.is_finite() {
         return None;
     }
-    let tolerance_sq = tolerance_px.max(0.0).powi(2);
+    let zoom = f64::from(view.zoom);
+    if !(zoom.is_finite() && zoom > 0.0) {
+        return None;
+    }
+    // The view scales uniformly, so the screen tolerance is `tolerance / zoom` millimetres
+    // around the exact outline.
+    let tolerance_mm = f64::from(tolerance_px.max(0.0)) / zoom;
+    let at = view.screen_to_world(pointer.to_vec2());
     for layer in doc.layers.iter().rev().filter(|layer| layer.visible) {
         for shape in layer
             .members
@@ -2030,45 +2042,12 @@ pub fn hit_test_shape(
             .filter_map(|id| doc.get_shape(*id))
             .filter(|shape| is_selectable(shape))
         {
-            let polylines = stencilcraft_geom::path_to_polylines(
-                &shape.path,
-                stencilcraft_geom::DEFAULT_FLATTEN_STEPS,
-            );
-            if polylines.iter().any(|polyline| {
-                let mut segments = polyline.points.windows(2).map(|pair| (pair[0], pair[1]));
-                let hit_open = segments.any(|(start, end)| {
-                    let start = view.world_to_screen(start);
-                    let end = view.world_to_screen(end);
-                    distance_to_segment_squared(pointer, start, end) <= tolerance_sq
-                });
-                let hit_close = polyline.closed
-                    && polyline
-                        .points
-                        .first()
-                        .zip(polyline.points.last())
-                        .is_some_and(|(first, last)| {
-                            let first = view.world_to_screen(*first);
-                            let last = view.world_to_screen(*last);
-                            distance_to_segment_squared(pointer, last, first) <= tolerance_sq
-                        });
-                hit_open || hit_close
-            }) {
+            if vectorcraft_geom::hit::stroke_contains(&shape.path, 0.0, tolerance_mm, at) {
                 return Some(shape.id);
             }
         }
     }
     None
-}
-
-fn distance_to_segment_squared(point: egui::Pos2, start: egui::Pos2, end: egui::Pos2) -> f32 {
-    let segment = end - start;
-    let length_sq = segment.length_sq();
-    let fraction = if length_sq <= f32::EPSILON {
-        0.0
-    } else {
-        ((point - start).dot(segment) / length_sq).clamp(0.0, 1.0)
-    };
-    point.distance_sq(start + fraction * segment)
 }
 
 #[cfg(test)]

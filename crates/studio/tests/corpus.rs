@@ -131,11 +131,11 @@ fn open_paths_stay_open_and_compound_contours_stay_one_shape() {
     assert_eq!(closes(1), 2, "both contours of the compound path close");
 }
 
-/// An object style as Silhouette writes it: flag, line colour as B, G, R, A, 8 bytes,
+/// An object style as Silhouette writes it: flag, line colour as R, G, B, A, 8 bytes,
 /// then the cut-action record (`01 L`, name "cut").
 fn style(rgb: [u8; 3]) -> Vec<u8> {
     let mut out = vec![1];
-    for c in [rgb[2], rgb[1], rgb[0], 255] {
+    for c in [rgb[0], rgb[1], rgb[2], 255] {
         out.extend_from_slice(&(f32::from(c) / 255.0).to_le_bytes());
     }
     out.extend_from_slice(&[0; 8]);
@@ -298,7 +298,7 @@ const VERIFIED: &[Verified] = &[
         Some([0.793, 0.793, 1.414, 1.414]),
     ),
     (
-        "rect-1in-line-b87c1b-fill-54a923",
+        "rect-1in-line-1b7cb8-fill-23a954",
         (12.0, 12.0),
         1,
         Some([1.0, 1.0, 1.0, 1.0]),

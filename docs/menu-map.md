@@ -5,7 +5,7 @@ experience, with StencilCraft fabrication-specific commands retained in their re
 menus and under Machine. The source of truth is `apps/stencilcraft/src/menus.rs`, shared
 by the native macOS menu and the in-window menu on other platforms.
 
-Top-level: **File · Edit · Object · Type · Select · Effect · View · Window · Machine · Help**.
+Top-level: **File · Edit · Object · Type · Select · Effect · Machine · View · Window · Help**.
 
 The tables below are the original Silhouette-oriented feature inventory, not a claim
 about current menu placement or availability. Existing commands are wired to their

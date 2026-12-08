@@ -264,6 +264,15 @@ pub(crate) fn click_menu(h: &mut App, label: &str) {
     h.run();
 }
 
+/// Click a menu entry whose action starts a background job. The panel that shows the
+/// job repaints every frame, so the harness never settles; advance the frames that fire
+/// the action and leave the job to the caller (`gcode_preview_cache.settle()`).
+pub(crate) fn click_menu_unsettled(h: &mut App, label: &str) {
+    h.get_by_role_and_label(egui::accesskit::Role::MenuItem, label)
+        .click();
+    h.run_steps(2);
+}
+
 /// A raw pointer click at `pos` — list rows and toggle cells only sense real
 /// pointer press/release frames, which `Node::click` does not produce.
 pub(crate) fn raw_click(h: &mut App, pos: egui::Pos2) {

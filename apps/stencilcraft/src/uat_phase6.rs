@@ -274,10 +274,13 @@ fn uat05_new_file_import_photo_and_burn_it_as_a_raster() {
         "the photo operation rasters"
     );
 
-    // Machine ▸ Dry Run: the preview lists the burn moves the operation makes.
+    // Machine ▸ Dry Run: the preview lists the burn moves the operation makes. The job
+    // runs on a worker thread and the panel repaints while it does, so the click cannot
+    // settle the harness; the cache blocks until the program lands.
     click(&mut h, "Machine");
-    click_menu(&mut h, "Dry Run (G-code)");
-    h.run_steps(12);
+    crate::ui_e2e::click_menu_unsettled(&mut h, "Dry Run (G-code)");
+    h.state_mut().gcode_preview_cache.settle();
+    h.run_steps(2);
     let GcodePreviewState::Ready { report, .. } = preview_ready(&h) else {
         panic!("the dry run settles into a preview");
     };

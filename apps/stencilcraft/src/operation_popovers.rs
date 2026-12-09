@@ -3,6 +3,7 @@ use crate::{StencilApp, live_number, operations, panels};
 use craft_behavior::Selection;
 use craft_theme::{ControlSize, Srgba};
 use craft_ui::buttons::Button;
+use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Trigger};
 use craft_ui::display::Text;
 use craft_ui::menu::{Menu, MenuItem};
@@ -272,6 +273,18 @@ impl StencilApp {
         };
         let mut open = self.op_settings_open;
 
+        if self
+            .op_settings_engine
+            .is_some_and(|engine| engine != self.engine.instance_id())
+        {
+            // The document this popover was opened on is gone: its draft and any
+            // pending member drop must not touch a same-numbered operation.
+            self.op_settings = None;
+            self.op_settings_open = false;
+            self.op_settings_engine = None;
+            return;
+        }
+
         let mut close = false;
         let mut kind = op.kind;
         let mut settings = op.settings.clone();
@@ -280,15 +293,72 @@ impl StencilApp {
                 .iter()
                 .map(|preset| Entry::new(preset.kind(), preset.label()))
                 .collect();
+        let engine_id = self.engine.instance_id();
+        let pending_id = egui::Id::unique(("operation-settings-drop", engine_id, id));
+        let mut pending: Option<(stencilcraft_doc::OperationSettings, String)> =
+            ui.data(|data| data.get_temp(pending_id));
+        let mut strategy = op.effective_strategy();
         let _ = craft_ui::popover::Popover::new("Operation settings", Bind::bound(&mut open))
             .opened_by(&anchor)
             .show(ui, |ui, _| {
                 let _ = Select::new("Kind", Bind::bound(&mut kind), &kind_entries).show(ui);
+                if kind == stencilcraft_doc::OperationKind::Engrave {
+                    let entries = [
+                        Entry::new(stencilcraft_doc::Strategy::Fill, "Fill"),
+                        Entry::new(stencilcraft_doc::Strategy::Raster, "Raster"),
+                    ];
+                    let before = strategy;
+                    let _ = Select::new("Strategy", Bind::bound(&mut strategy), &entries).show(ui);
+                    if strategy != before {
+                        settings.strategy = Some(strategy);
+                        if strategy == stencilcraft_doc::Strategy::Raster
+                            && settings.raster.is_none()
+                        {
+                            settings.raster = Some(Default::default());
+                        }
+                        if strategy == stencilcraft_doc::Strategy::Fill && settings.fill.is_none() {
+                            settings.fill = Some(Default::default());
+                        }
+                    }
+                }
+                if let Some((_, message)) = &pending {
+                    let _ = Text::new(format!("Members need review: {message}")).show(ui);
+                    if Button::new("Switch and drop members")
+                        .size(ControlSize::Sm)
+                        .show(ui)
+                        .clicked()
+                    {
+                        // Re-read the live settings: edits made while the prompt was
+                        // open must not be replaced by the failed snapshot.
+                        if let Some(live) = self
+                            .engine
+                            .doc
+                            .operations
+                            .iter()
+                            .find(|op| op.id == id)
+                            .map(|op| op.settings.clone())
+                        {
+                            let _ = self.run_command_result(Command::Document(
+                                DocumentCommand::OperationSetSettings {
+                                    id,
+                                    settings: live,
+                                    drop_incompatible_members: true,
+                                },
+                            ));
+                        }
+                        pending = None;
+                        ui.data_mut(|data| {
+                            data.remove::<(stencilcraft_doc::OperationSettings, String)>(pending_id)
+                        });
+                    }
+                }
+                strategy_parameters(ui, &mut settings, op.kind);
                 let number = |ui: &mut egui::Ui,
                               label: &str,
                               value: &mut f64,
                               range: std::ops::RangeInclusive<f64>,
-                              unit: &str| {
+                              unit: &str|
+                 -> bool {
                     let _ = Text::new(label.to_owned()).show(ui);
                     let (shown, range, unit, per) = panels::in_display(*value, range, unit);
                     let edit = NumberField::new(label.to_owned(), Bind::given(Some(shown)))
@@ -299,17 +369,22 @@ impl StencilApp {
                         .show(ui);
                     if let Some(v) = live_number(&edit.events) {
                         *value = v / per;
+                        true
+                    } else {
+                        false
                     }
                 };
-                ui.horizontal(|ui| number(ui, "Power", &mut settings.power, 0.0..=100.0, "{n}%"));
                 ui.horizontal(|ui| {
-                    number(
+                    let _ = number(ui, "Power", &mut settings.power, 0.0..=100.0, "{n}%");
+                });
+                ui.horizontal(|ui| {
+                    let _ = number(
                         ui,
                         "Speed",
                         &mut settings.speed_mm_per_min,
                         0.0..=100_000.0,
                         "{n} mm/min",
-                    )
+                    );
                 });
                 ui.horizontal(|ui| {
                     let _ = Text::new("Passes").show(ui);
@@ -332,7 +407,15 @@ impl StencilApp {
                         "{n} mm",
                     )
                 });
-                ui.horizontal(|ui| number(ui, "Kerf", &mut settings.kerf_mm, 0.0..=10.0, "{n} mm"));
+                // Kerf offsets a contour; a Fill or Raster pass has none to offset.
+                if !matches!(
+                    strategy,
+                    stencilcraft_doc::Strategy::Fill | stencilcraft_doc::Strategy::Raster
+                ) {
+                    ui.horizontal(|ui| {
+                        number(ui, "Kerf", &mut settings.kerf_mm, 0.0..=10.0, "{n} mm")
+                    });
+                }
                 if Button::new("Close")
                     .size(ControlSize::Sm)
                     .show(ui)
@@ -347,12 +430,17 @@ impl StencilApp {
             // kind's default; a custom name is kept.
             self.set_operation_kind(id, kind);
         }
-        if settings != op.settings {
-            self.run_command(Command::Document(DocumentCommand::OperationSetSettings {
-                id,
-                settings,
-            }));
+        if settings != op.settings
+            && let Err(error) =
+                self.run_command_result(Command::Document(DocumentCommand::OperationSetSettings {
+                    id,
+                    settings: settings.clone(),
+                    drop_incompatible_members: false,
+                }))
+        {
+            pending = Some((settings, error.to_string()));
         }
+        ui.data_mut(|data| data.insert_temp(pending_id, pending));
         if open && !close {
             self.op_settings = Some((id, anchor));
         } else {
@@ -450,4 +538,120 @@ impl StencilApp {
         self.color_popup_dirty = false;
         self.color_popup_engine = None;
     }
+}
+
+/// The strategy's own parameters for `settings`, drawn the same way in the operation popover
+/// and the profile modal. Returns whether a field changed. Fill and Raster are the only
+/// strategies a kind carries as an override, so the kind decides when they show.
+pub(crate) fn strategy_parameters(
+    ui: &mut egui::Ui,
+    settings: &mut stencilcraft_doc::OperationSettings,
+    kind: stencilcraft_doc::OperationKind,
+) -> bool {
+    let strategy = settings.strategy.unwrap_or_else(|| kind.strategy());
+    let mut changed = false;
+    let number = |ui: &mut egui::Ui,
+                  label: &str,
+                  value: &mut f64,
+                  range: std::ops::RangeInclusive<f64>,
+                  unit: &str|
+     -> bool {
+        let _ = Text::new(label.to_owned()).show(ui);
+        let (shown, range, unit, per) = panels::in_display(*value, range, unit);
+        let edit = NumberField::new(label.to_owned(), Bind::given(Some(shown)))
+            .id_salt(label.to_owned())
+            .range(range)
+            .max_decimals(3)
+            .unit(panels::unit_text(unit))
+            .show(ui);
+        if let Some(v) = live_number(&edit.events) {
+            *value = v / per;
+            true
+        } else {
+            false
+        }
+    };
+    let mut fill = settings.fill.clone().unwrap_or_default();
+    let mut fill_touched = false;
+    if strategy == stencilcraft_doc::Strategy::Fill
+        && kind == stencilcraft_doc::OperationKind::Engrave
+    {
+        fill_touched |= ui
+            .horizontal(|ui| {
+                number(
+                    ui,
+                    "Line interval",
+                    &mut fill.line_interval_mm,
+                    0.01..=10.0,
+                    "{n} mm",
+                )
+            })
+            .inner;
+        fill_touched |= ui
+            .horizontal(|ui| number(ui, "Angle", &mut fill.angle_deg, -360.0..=360.0, "{n}°"))
+            .inner;
+        fill_touched |= ui
+            .horizontal(|ui| number(ui, "Overscan", &mut fill.overscan_mm, 0.0..=50.0, "{n} mm"))
+            .inner;
+        fill_touched |= ui
+            .horizontal(|ui| {
+                number(
+                    ui,
+                    "Flatten tolerance",
+                    &mut fill.flatten_tolerance_mm,
+                    0.001..=1.0,
+                    "{n} mm",
+                )
+            })
+            .inner;
+        let serpentine = fill.bidirectional;
+        let _ = Checkbox::new(Bind::bound(&mut fill.bidirectional))
+            .label("Serpentine")
+            .id_salt("fill-serpentine")
+            .show(ui);
+        fill_touched |= fill.bidirectional != serpentine;
+        let cross = fill.cross_hatch;
+        let _ = Checkbox::new(Bind::bound(&mut fill.cross_hatch))
+            .label("Cross hatch")
+            .id_salt("fill-cross-hatch")
+            .show(ui);
+        fill_touched |= fill.cross_hatch != cross;
+    }
+    if fill_touched {
+        settings.fill = Some(fill);
+        changed = true;
+    }
+    let mut raster = settings.raster.clone().unwrap_or_default();
+    let mut raster_touched = false;
+    if strategy == stencilcraft_doc::Strategy::Raster
+        && kind == stencilcraft_doc::OperationKind::Engrave
+    {
+        raster_touched |= ui
+            .horizontal(|ui| {
+                number(
+                    ui,
+                    "Line interval",
+                    &mut raster.line_interval_mm,
+                    0.01..=10.0,
+                    "{n} mm",
+                )
+            })
+            .inner;
+        raster_touched |= ui
+            .horizontal(|ui| {
+                number(
+                    ui,
+                    "Overscan",
+                    &mut raster.overscan_mm,
+                    0.0..=50.0,
+                    "{n} mm",
+                )
+            })
+            .inner;
+    }
+    if raster_touched {
+        settings.raster = Some(raster);
+        changed = true;
+    }
+    changed
 }

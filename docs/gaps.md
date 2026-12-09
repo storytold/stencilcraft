@@ -55,10 +55,35 @@ clean-room posture for studying Silhouette Studio and Cricut Design Space.
    ramp, and the `M4`/`M3` laser-mode switch are settable (`--feed`, `--power`,
    `--engrave-power`, `--passes`, `--ramp`, `--laser-mode`, and the same knobs on
    `export.gcode`); rapids are always emitted with the beam off, and closed contours
-   return to their start point. Missing: a material/machine preset table (the right
+   return to their start point. Per-operation power, speed and passes override those
+   export defaults when set (zero power or speed, and passes equal to 1, mean not set;
+   an operation set to passes 1 cannot override an explicit passes of 3). Under ADR 0003
+   policy 2A, operations whose tool has no G-code driver (Score on a creaser, Draw on a
+   pen, Punch, PrintThenCut) are skipped with one warning each and never burned as laser
+   passes; Engrave runs the Fill strategy by default (sweep scan lines at the operation's
+   angle and line interval) and can switch to Raster per operation (image luminance
+   sampled at the raster line interval, with grayscale/threshold/dither modes); Raster
+   operations hold image members and refuse shapes, and removing an image drops it from
+   its operations in the same undo step. A strategy switch keeps the inactive block, so
+   switching back restores its parameters. Fill accepts line interval 0.01–10 mm, angle
+   −360–360°, overscan 0–50 mm, flatten tolerance 0.001–1 mm, serpentine and cross hatch;
+   Raster accepts line interval 0.02–5 mm, threshold 0–255, 0–100 % power bounds, 0° or
+   90° scan angle and Bayer or error-diffusion dithering. Both refuse non-finite input and
+   cap work before allocating (flattening edges, source pixels, and 200,000 scan lines per
+   operation), reporting the operation name in the error. An open path or a fill that
+   sweeps no line falls back to tracing the contour rather than emitting nothing. In the
+   G-code preview a feed move with `S0` is an overscan run, not a cut path, so preview
+   path counts match the burning scan lines. Perforate, KissCut and DieCut still emit
+   today's contour until their strategies exist; passes above 10 are clamped with a
+   warning. Profiles are GUI-only (no
+   control-channel or MCP method), a gap against AGENTS rule 14. Missing: a material/machine preset table (the right
    numbers for a diode on 3 mm ply are the operator's, not a guess), separate
    first/last-pass settings, Z-based knife/plotter mode with per-pass depth, lead-in
    and lead-out, and corner power compensation on acceleration-limited machines.
+   **Local ownership:** the Grbl writer and reply parsers live in `crates/gcode`
+   (`writer`, `grbl`) alongside the preview parser, so the dialect can be validated and
+   developed in one crate; `crates/machine` encodes through `stencilcraft-gcode`. Moving
+   the settled writer back to craft-libs remains a future option, not a Phase 3 blocker.
 5. **DXF**: layers carry operation colours (red cut, blue engrave; hidden layers are
    written with a negative index, the DXF "layer off" convention) so CAM tools that
    sort by colour do the right thing. Import reads LINE, LWPOLYLINE (bulges), POLYLINE,
@@ -289,6 +314,13 @@ clean-room posture for studying Silhouette Studio and Cricut Design Space.
     and `app.screenshot` falls back to a 96 dpi document render, but that render has no
     window chrome, selection or kerf preview, and edits still cannot be applied until the
     window draws again (the headless session could run them off the UI thread).
+
+51. **G-code preview**: the desktop's G-code Preview panel shows a static per-operation
+    legend plus the emitted polylines (or the burned bitmap for a Raster operation) in each
+    operation's colour, refreshed after edits with a short debounce. Generation and parsing
+    run off the UI thread behind a cancelable progress line. Missing (Phase 4): travel and
+    order animation, pass stepping, tabs/overcut/focus overlays, a time estimate and
+    machine extents.
 
 The menu-bar placement and proposed engine command for each of these is in
 [`menu-map.md`](menu-map.md).

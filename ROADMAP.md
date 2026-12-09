@@ -72,6 +72,9 @@ Completed items should be marked here only when behavior is usable end-to-end.
   metadata snapshots. The desktop exposes duplication for selected objects.
 - [ ] Add pen and node editing; continue expanding path construction and editing. The desktop supports click, box and lasso selection, additive multi-select, drag-to-move, Pathfinder operations, alignment/distribution, and primary-shape rotate/scale controls.
 - [x] Add image import and threshold silhouette trace-to-path workflow for PNG/JPEG, with a configurable threshold and geometry/resource limits; full-color tracing and embedded raster editing remain open. Object › Fit Image to Board centres a placed image at its pixel aspect ratio in one undo step (automation: `image.fit-board`).
+- [x] Add the laser Fill (sweep scan lines) and Raster (per-operation image luminance)
+  strategies to the document, engine, G-code export and operation settings, with
+  strategy-aware membership and byte parity across desktop, CLI and MCP.
 - [ ] Add text objects and text-to-path conversion without bundling fonts; define a user
   font/shaping integration point.
 - [ ] Expand SVG fidelity: external references, `@media`, masks, filters (clipping,
@@ -108,6 +111,14 @@ Completed items should be marked here only when behavior is usable end-to-end.
   preparation mats with nominal and usable sizes. See [machine setup](docs/machine.md).
 - 2026-12-08 — Panels › Stroke edits path width in display units, with millimetres in native
   documents and automation. File › Export Artwork SVG writes visual paths at page size.
+- 2026-12-07 — A placed image can be turned from its knob again: a press on the knob counted as empty
+  canvas and deselected the image (only its corner and edge handles were recognised, not the knob a shape's
+  box has). Measured: found by a Weston scenario that drags the knob on the real window (failed before,
+  passes after); `cargo xtask ci`.
+- 2026-12-07 — Geometry: a placed image's row carries the same operation tags as a shape row (pills
+  that open the operation's menu) and is dimmed until an operation holds it; the tag was missing, so
+  an image given to a Raster operation looked unassigned. Measured: new test
+  `an_image_row_carries_its_operation_tag_like_a_shape_row` fails without the change.
 - 2026-12-05 — Bluetooth LE on macOS: Make offers a Bluetooth LE connection and finds
   cutters advertising nearby, through a CoreBluetooth transport (`btleplug`) beside the
   Linux BlueZ one; Bluetooth was Linux only. Measured on a Cameo 5 (firmware V1.05,
@@ -139,6 +150,19 @@ Completed items should be marked here only when behavior is usable end-to-end.
   read as R, G, B (craft-libs#3745); the 2026-11-03 B, G, R reading came from a VM capture
   that swapped red and blue, and the colour sample is renamed to its real colours
   (`rect-1in-line-1b7cb8-fill-23a954`). Measured: `cargo xtask ci`.
+- 2026-12-04 — G-code is local again: the Grbl writer and reply parsers moved from
+  `craft-gcode` into `crates/gcode` (`writer`, `grbl`) next to the preview parser and the
+  per-operation export policy, so the dialect can be validated and developed in one crate.
+  `crates/machine` now encodes G-code through `stencilcraft-gcode`; the external
+  `craft-gcode` dependency and its out-of-repo patch are gone.
+- 2026-12-03 — Production operations: G-code export emits each operation's own power, feed
+  and pass count in document order through a two-axis dispatch registry. Under ADR 0003
+  policy 2A, tools without a G-code driver (Score, Draw, Punch, PrintThenCut) are skipped
+  with one warning instead of being burned as laser passes; passes above 10 clamp with a
+  warning; an operation set to passes 1 cannot override an explicit passes of 3. The CLI and
+  MCP surface the warnings (MCP returns `warnings`), the desktop shows them on the status
+  line, and desktop/CLI/MCP are pinned to byte-identical output by an e2e parity test.
+  Profiles remain GUI-only.
 - 2026-11-30 — UI structure: the Geometry, Operations and Profiles UI code moved out of
   `apps/stencilcraft/src/main.rs` into feature modules (`rows`, `operation_actions`, `bulk`,
   `geometry_panel`, `operations_panel`, `profiles_panel`, `operation_popovers`,

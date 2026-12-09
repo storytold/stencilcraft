@@ -1526,16 +1526,9 @@ pub fn join_path_ends(
     true
 }
 
-/// The corners of a placed image in millimetres, clockwise from the top left.
+/// The corners of a placed image in millimetres, clockwise from the top left, after its turn.
 pub fn image_corners(image: &stencilcraft_doc::RasterImage) -> [stencilcraft_geom::Point; 4] {
-    let (x0, y0) = (image.x_mm, image.y_mm);
-    let (x1, y1) = (x0 + image.width_mm, y0 + image.height_mm);
-    [
-        stencilcraft_geom::Point::new(x0, y0),
-        stencilcraft_geom::Point::new(x1, y0),
-        stencilcraft_geom::Point::new(x1, y1),
-        stencilcraft_geom::Point::new(x0, y1),
-    ]
+    image.corners()
 }
 
 /// The topmost placed image under the screen point `at`, if any.
@@ -1548,13 +1541,54 @@ pub fn hit_test_image(
     doc.images
         .iter()
         .rev()
-        .find(|image| {
-            p.x >= image.x_mm
-                && p.y >= image.y_mm
-                && p.x <= image.x_mm + image.width_mm
-                && p.y <= image.y_mm + image.height_mm
+        .find(|image| image.contains(p))
+        .map(|image| image.id)
+}
+
+/// The placed images a selection box covers: those wholly inside it (`Contain`) or whose
+/// turned box touches it (`Intersect`), in document order. An image with no area on screen
+/// is never picked.
+pub fn select_image_ids_in_rect(
+    doc: &stencilcraft_doc::Document,
+    view: &View,
+    rect: egui::Rect,
+    mode: SelectionMode,
+) -> Vec<u64> {
+    if !rect.is_finite() || !view.zoom.is_finite() || view.zoom <= 0.0 {
+        return Vec::new();
+    }
+    doc.images
+        .iter()
+        .filter(|image| {
+            let corners = image_corners(image);
+            let xs = corners.map(|p| p.x);
+            let ys = corners.map(|p| p.y);
+            let (x0, x1) = xs
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+                    (lo.min(*v), hi.max(*v))
+                });
+            let (y0, y1) = ys
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+                    (lo.min(*v), hi.max(*v))
+                });
+            if !(x0.is_finite() && y0.is_finite() && x1 > x0 && y1 > y0) {
+                return false;
+            }
+            let bounds = egui::Rect::from_two_pos(
+                view.world_to_screen(stencilcraft_geom::Point::new(x0, y0)),
+                view.world_to_screen(stencilcraft_geom::Point::new(x1, y1)),
+            );
+            match mode {
+                SelectionMode::Contain => rect.contains_rect(bounds),
+                // A placed image is its pixels: the box touching it takes it, like a shape's
+                // outline.
+                SelectionMode::Intersect => rect.intersects(bounds),
+            }
         })
         .map(|image| image.id)
+        .collect()
 }
 
 fn paint_image_quad(
@@ -1940,6 +1974,91 @@ pub fn paint_preview_paths(
             }
         }
     }
+}
+
+/// One emitted operation path for the G-code preview overlay, in millimetres.
+#[derive(Clone, Debug)]
+pub struct GcodePreviewPath {
+    /// The operation's display colour.
+    pub colour: egui::Color32,
+    /// The path's points in millimetres.
+    pub points: Vec<stencilcraft_geom::Point>,
+    /// Whether the last point joins the first.
+    pub closed: bool,
+    /// The line the machine burns, in millimetres. The stroke covers this width in the
+    /// document, so zooming in separates scan lines instead of fattening them.
+    pub width_mm: f32,
+}
+
+/// Paint the parsed G-code preview over the document: one operation-coloured line per
+/// emitted path, as wide as its [`GcodePreviewPath::width_mm`] in the document.
+///
+/// The document is dimmed by a scrim before this runs, so the preview reads against it
+/// without a halo. A path with fewer than two points draws nothing. Colour is a secondary
+/// signal; the preview panel carries the matching text row.
+pub fn paint_gcode_preview(painter: &egui::Painter, view: &View, paths: &[GcodePreviewPath]) {
+    for path in paths {
+        if path.points.len() < 2 {
+            continue;
+        }
+        // The stroke is a physical width, never a screen constant: at high zoom a 0.2 mm
+        // Fill step shows gaps instead of the solid mass a zoom-scaled stroke produces.
+        let width = (path.width_mm * view.zoom).max(0.75);
+        let screen: Vec<egui::Pos2> = path
+            .points
+            .iter()
+            .map(|point| view.world_to_screen(*point))
+            .collect();
+        let points = thin_screen_points(&screen, 0.6);
+        let shape = if path.closed {
+            egui::Shape::closed_line(points, (width, path.colour))
+        } else {
+            egui::Shape::line(points, (width, path.colour))
+        };
+        painter.add(shape);
+    }
+}
+
+/// One Raster operation's burned bitmap: the scan grid the machine would run, tinted with
+/// the operation's colour, as one texture instead of hundreds of thousands of line shapes.
+pub struct GcodeRasterQuad {
+    /// The uploaded bitmap.
+    pub texture: egui::TextureId,
+    /// Its placed image's document quad, in millimetres.
+    pub corners: [stencilcraft_geom::Point; 4],
+}
+
+/// Paint the raster operations' bitmaps under the line overlay. One textured quad per
+/// image, so the scan grid draws in a single call at any size.
+pub fn paint_gcode_rasters(painter: &egui::Painter, view: &View, quads: &[GcodeRasterQuad]) {
+    for quad in quads {
+        paint_texture_quad(painter, view, quad.corners, quad.texture);
+    }
+}
+
+/// Drop the screen points that land within `min_px` of the last point kept, so a dense
+/// scan samples a line the same shape with far fewer vertices. The first and last points
+/// always survive, so a run never shortens.
+fn thin_screen_points(points: &[egui::Pos2], min_px: f32) -> Vec<egui::Pos2> {
+    let Some((last, inner)) = points.split_last() else {
+        return Vec::new();
+    };
+    let Some((first, middle)) = inner.split_first() else {
+        return vec![*last];
+    };
+    let mut kept = Vec::with_capacity(middle.len().min(4096));
+    kept.push(*first);
+    let min_sq = min_px * min_px;
+    for point in middle {
+        if kept
+            .last()
+            .is_none_or(|previous| previous.distance_sq(*point) >= min_sq)
+        {
+            kept.push(*point);
+        }
+    }
+    kept.push(*last);
+    kept
 }
 
 /// The range the canvas scroll bars cover: the mat/board extent (`width_mm` × `height_mm`
@@ -2623,6 +2742,135 @@ mod tests {
         let mut output = ctx.end_pass();
         output.textures_delta.clear();
         output.shapes.into_iter().map(|c| c.shape).collect()
+    }
+
+    #[test]
+    fn gcode_preview_draws_only_paths_with_two_points() {
+        use super::{GcodePreviewPath, paint_gcode_preview};
+        let colour = egui::Color32::from_rgb(10, 20, 30);
+        let shapes = painted(|painter| {
+            paint_gcode_preview(
+                painter,
+                &View::default(),
+                &[
+                    GcodePreviewPath {
+                        colour,
+                        points: vec![
+                            stencilcraft_geom::Point::new(0.0, 0.0),
+                            stencilcraft_geom::Point::new(5.0, 0.0),
+                        ],
+                        closed: false,
+                        width_mm: 0.1,
+                    },
+                    GcodePreviewPath {
+                        colour,
+                        points: vec![stencilcraft_geom::Point::new(1.0, 1.0)],
+                        closed: false,
+                        width_mm: 0.1,
+                    },
+                ],
+            );
+        });
+        let paths: Vec<&egui::epaint::PathShape> = shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Path(path) => Some(path),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            paths.len(),
+            1,
+            "one solid line for the path with two points"
+        );
+        let line = paths[0];
+        assert_eq!(line.points.len(), 2);
+        assert_eq!(
+            line.stroke.color,
+            egui::epaint::ColorMode::Solid(colour),
+            "the line takes the supplied operation colour"
+        );
+    }
+
+    #[test]
+    fn gcode_preview_stroke_is_a_physical_width() {
+        use super::{GcodePreviewPath, paint_gcode_preview};
+
+        let stroke_at = |zoom: f32, width_mm: f32| {
+            let shapes = painted(|painter| {
+                paint_gcode_preview(
+                    painter,
+                    &View {
+                        zoom,
+                        ..View::default()
+                    },
+                    &[GcodePreviewPath {
+                        colour: egui::Color32::BLACK,
+                        points: vec![
+                            stencilcraft_geom::Point::new(0.0, 0.0),
+                            stencilcraft_geom::Point::new(5.0, 0.0),
+                        ],
+                        closed: false,
+                        width_mm,
+                    }],
+                );
+            });
+            shapes
+                .iter()
+                .find_map(|shape| match shape {
+                    egui::Shape::Path(path) => Some(path.stroke.width),
+                    _ => None,
+                })
+                .expect("one painted path")
+        };
+
+        let near = stroke_at(10.0, 0.1) / 10.0;
+        let far = stroke_at(40.0, 0.1) / 40.0;
+        assert!(
+            (near - far).abs() < 0.01,
+            "the same physical width at any zoom: {near} mm at 10 px/mm, {far} mm at 40 px/mm"
+        );
+        assert!(
+            stroke_at(40.0, 0.1) < 0.2 * 40.0,
+            "a hairline stays narrower than a 0.2 mm scan step"
+        );
+    }
+
+    #[test]
+    fn thinning_a_dense_run_keeps_its_shape_and_endpoints() {
+        use super::thin_screen_points;
+        let line = |span: f32| -> Vec<egui::Pos2> {
+            (0..1_000)
+                .map(|i| egui::Pos2::new(span * i as f32 / 999.0, 0.0))
+                .collect()
+        };
+
+        let tiny = line(2.0);
+        let thinned = thin_screen_points(&tiny, 0.6);
+        assert!(
+            thinned.len() < 10,
+            "2 px of a 1 000-point run: {}",
+            thinned.len()
+        );
+        assert_eq!(
+            thinned.first(),
+            tiny.first(),
+            "the run still starts where it did"
+        );
+        assert_eq!(
+            thinned.last(),
+            tiny.last(),
+            "the run still ends where it did"
+        );
+
+        let long = line(1_000.0);
+        let kept = thin_screen_points(&long, 0.6);
+        assert!(
+            kept.len() > long.len() / 2,
+            "a run that spans the view keeps its detail: {} of {}",
+            kept.len(),
+            long.len()
+        );
     }
 
     #[test]

@@ -16,6 +16,8 @@ pub enum GeoKey {
     Group(u64),
     /// A shape leaf (inside a group or under Unassigned).
     Shape(u64),
+    /// A placed raster image row (always under Unassigned).
+    Image(u64),
     Unassigned,
 }
 
@@ -142,9 +144,19 @@ pub enum Highlight {
     Member { op: u64, shape: u64 },
 }
 
-/// The shapes a Geometry row drag carries onto an Operations row.
+/// The geometry a Geometry row drag carries onto an Operations row: the shapes and the
+/// placed images its rows selected, in the order the tree listed them.
 #[derive(Clone, Debug)]
-pub(crate) struct ShapesDrag(pub(crate) Vec<u64>);
+pub(crate) struct GeometryDrag {
+    pub(crate) shapes: Vec<u64>,
+    pub(crate) images: Vec<u64>,
+}
+
+impl GeometryDrag {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.shapes.is_empty() && self.images.is_empty()
+    }
+}
 
 /// The `(operation, shape)` members an Operations member-row drag carries onto
 /// another operation row.
@@ -231,10 +243,27 @@ pub(crate) fn shapes_of_geo_selection(
                     out.push(*id);
                 }
             }
-            GeoKey::Up | GeoKey::Unassigned => {}
+            GeoKey::Up | GeoKey::Unassigned | GeoKey::Image(_) => {}
         }
     }
     out
+}
+
+/// The placed images a geometry selection names, in selection order. Images are never
+/// selected together with shapes, so a mixed selection names none.
+pub(crate) fn images_of_geo_selection(keys: &[GeoKey]) -> Vec<u64> {
+    let mut images = Vec::new();
+    for key in keys {
+        match key {
+            GeoKey::Image(id) => {
+                if !images.contains(id) {
+                    images.push(*id);
+                }
+            }
+            _ => return Vec::new(),
+        }
+    }
+    images
 }
 
 /// The group that directly contains `id`, if any (for the ".." navigation row).

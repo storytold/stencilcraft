@@ -186,6 +186,11 @@ CAMEO 3: the same mat block, then `J t`, `!s,t`, `FXp,t`, `FE`, `FF` pair,
   a job without overrides is one operation as before. Overrides are validated against
   the machine like any job value (the error names the layer); an unknown layer is
   refused. The dry run shows each operation's holder, passes, force and speed.
+- **Laser dry run.** Machine › Dry Run (G-code) opens the G-code preview with the program
+  `Export G-code` would write: every laser operation's scan lines, rapids and beam
+  commands with their line numbers, plus the export warnings. The cutter dry run in the
+  Send tab (`cut`, `Encode dry run`) is a separate transcript with no laser operations in
+  it; a Fill square shown there would be one outline, which is not what the laser emits.
 - These job settings are applied by `apply_job_settings` in the job layer between
   two `validate` passes (the second checks the mirrored design still fits), so every
   protocol gets them; the desktop preview (`encode_cut`) applies them too.
@@ -306,10 +311,11 @@ only; plotters get force/speed from the panel.
 ## Provenance & licensing
 
 The protocol code itself (job to command bytes, device queries, reply parsers) lives in
-craft-libs: `craft-plotter` (Silhouette and plain GP-GL, HP-GL, DMPL) and `craft-gcode`
-(G-code lines, Grbl real-time commands and replies). `crates/machine` maps a `CutJob` and a
-machine's capabilities onto them, validates against `machines.toml`, and runs the send
-sessions over a transport. The `craft-plotter` README carries the same provenance record.
+craft-libs `craft-plotter` (Silhouette and plain GP-GL, HP-GL, DMPL) and in the local
+`stencilcraft-gcode` (G-code lines, Grbl real-time commands and replies). `crates/machine`
+maps a `CutJob` and a machine's capabilities onto them, validates against `machines.toml`,
+and runs the send sessions over a transport. The `craft-plotter` README carries the same
+provenance record.
 
 Facts, not code, from:
 

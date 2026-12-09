@@ -71,6 +71,25 @@ skipped scenarios are the Inspector `@gap` cases listed in
 [`apps/stencilcraft/specs/GAPS.md`](../apps/stencilcraft/specs/GAPS.md); setting
 `SPEC_INCLUDE_GAPS=1` opens those two gaps, which is not the default baseline.
 
+### Running the end-to-end gate (real window on Weston)
+
+```sh
+cargo xtask e2e
+```
+
+Needs `weston` and a software Vulkan driver (Arch: `pacman -S weston vulkan-swrast`; Debian/Ubuntu:
+`apt install weston mesa-vulkan-drivers`). It builds the app, starts a headless Weston in a private
+runtime directory, opens each scenario's document in the real window and drives it with pointer and key
+events through `--control`. A failure saves `target/e2e-artifacts/<scenario>.png`. A machine without
+Weston fails the gate. Which tests belong here and which stay on `egui_kittest`: [ADR 0004](adr/0004-weston-end-to-end-gate.md).
+
+To drive the app by hand on the same setup: start `weston --backend=headless --renderer=pixman
+--no-config --socket=wl-e2e` with `XDG_RUNTIME_DIR` set to a private directory, then run the app with
+that `XDG_RUNTIME_DIR`, `WAYLAND_DISPLAY=wl-e2e`, `WGPU_BACKEND=vulkan`,
+`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json`, `DISPLAY` unset and `--control PORT`. Send
+`{"method":"ui.state"}`, `{"method":"ui.input","params":{"events":[...]}}` and `app.screenshot` lines to the port.
+Do not `pkill -f` a pattern that appears in your own command line: it kills your shell; use `pkill -x`.
+
 ## Toolchain
 
 Rust 1.95 or later (edition 2024), installed through rustup. On Ubuntu, the distro's

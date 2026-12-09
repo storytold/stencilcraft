@@ -50,7 +50,16 @@ arguments correspond to the legacy method parameters below. `tile_run` takes an 
 the cut profile: `feed` (mm/min), `power` and `engrave_power` (0–1000), `passes` (1–10),
 `ramp` (power climbs to the last pass) and `mode` (`dynamic` for `M4`, `constant` for
 `M3`). Unset knobs keep the documented defaults; out-of-range values come back as a normal
-tool error naming the knob. For example, `command_execute` accepts
+tool error naming the knob. A per-operation power, speed or passes value overrides these
+export defaults when set (zero power or speed, and passes equal to 1, mean not set; an
+operation set to passes 1 cannot override an explicit `passes` of 3). Operations whose tool
+has no G-code driver are skipped with a warning; the result lists them in `warnings`. An
+Engrave emits a Fill sweep by default; `settings.strategy` may store `"fill"` or
+`"raster"` with its matching `settings.fill`/`settings.raster` block, and every operation
+takes shapes and images alike. A Raster burns its images as pictures and rasterizes its
+shape members first; one with nothing to burn warns and emits no strokes. A
+preview feed move carrying `S0` is an overscan run, not a cut path. For example,
+`command_execute` accepts
 `{"command":"shape.add-rect","params":{"x":0,"y":0,"width":5,"height":5}}`;
 see `crates/engine/src/lib.rs` for the complete serde-tagged command set. Undo and redo
 accept `{"command":"edit.undo"}` and `{"command":"edit.redo"}`.
@@ -294,7 +303,7 @@ produces a response with `id: null`. No request may abort the session on a bad p
 | `kerf.apply` | `{width_mm}` | `{width_mm}` |
 | `export.svg` | `{path, artwork?}` | `{path}`. Set `artwork: true` for a page-sized artwork SVG with visual stroke widths and unassigned paths; hidden shapes, hidden contours and guide-only shapes are left out. The default exports production geometry. |
 | `export.dxf` | `{path}` | `{path}` |
-| `export.gcode` | `{path, feed?, power?, engrave_power?, passes?, ramp?, mode?}` | `{path}` |
+| `export.gcode` | `{path, feed?, power?, engrave_power?, passes?, ramp?, mode?}` | `{path, warnings: [..]}` |
 | `tile.run` | `{path, sheet_w, sheet_h, overlap, marks?}` | `{tiles: n}` |
 | `tile.preview` | `{path, sheet_w, sheet_h, overlap, columns?, scale?, marks?}` | `{path, tiles: n}` |
 | `machines.list` | `{}` | array of machines: `{id, name, vendor, protocol, support, usb, firmware, cut_width_mm, cut_length_mm, media_width_mm, mats, tool_holders, tools, max_force_gf, force{min,max,unit}, speed{min,max,unit}, roll_feed, bluetooth, regmarks, quad_regmarks, overcut, multi_pass, notes}` (`null` = undocumented) |
@@ -480,7 +489,8 @@ document coordinates (y down) and holes negative. `image_remove_background` floo
 from the border through colours within `tolerance` % of the border's dominant colour and
 makes them transparent. The underlying engine commands are `image.place`, `image.remove`,
 `image.fit-board {id}` (centre and fit the entire image on the main board using its pixel aspect ratio),
-`image.set-bounds {id, x, y, width, height}`, `image.trace` and `image.remove-background`,
+`image.set-bounds {id, x, y, width, height, rotation_deg?}`, `image.trace` and
+`image.remove-background`,
 all reachable through `command_execute` too.
 
 `export_pdf` writes one vector page the size of the board (cut red, engrave blue; placed

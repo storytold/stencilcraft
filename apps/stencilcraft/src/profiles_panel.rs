@@ -1,10 +1,11 @@
 use crate::StencilApp;
+use crate::i18n;
 use crate::operations;
 use craft_behavior::IconId;
 use craft_theme::{ControlSize, Srgba, Variant};
 use craft_ui::buttons::{Button, IconButton};
 use craft_ui::choice::Swatch;
-use craft_ui::contract::{Props as _, Show as _, ShowContainer as _};
+use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft_ui::display::{Shade, Text};
 use craft_ui::primitives::IconSpec;
 use craft_ui::sections::{Panel, Section};
@@ -24,6 +25,10 @@ impl StencilApp {
         let mut extract = false;
         let mut import = false;
         let mut export = false;
+        let open_id = egui::Id::unique("stencilcraft-new-profile-open");
+        let mut new_profile_open = ui.data(|data| data.get_temp::<bool>(open_id).unwrap_or(false));
+        let mut new_profile_anchor: Option<egui::Response> = None;
+        let mut toggle_new_profile = false;
 
         Panel::new("Profiles")
             .footer(|ui, _| {
@@ -39,6 +44,16 @@ impl StencilApp {
                     {
                         extract = true;
                     }
+                    let new_profile = IconButton::new(IconId::new("plus"))
+                        .label("New profile")
+                        .size(ControlSize::Sm)
+                        .show(ui)
+                        .response
+                        .on_hover_text("Create a profile from a tool and strategy");
+                    if new_profile.clicked() {
+                        toggle_new_profile = true;
+                    }
+                    new_profile_anchor = Some(new_profile);
                     #[cfg(not(target_arch = "wasm32"))]
                     {
                         if IconButton::new(IconId::new("folder_open"))
@@ -76,7 +91,23 @@ impl StencilApp {
                                 &self.detached_ops,
                             );
                             let color = operations::profile_color(profile);
-                            let summary = profile.summary();
+                            let summary = match self
+                                .prefs
+                                .definitions
+                                .iter()
+                                .find(|definition| definition.id == profile.definition)
+                            {
+                                Some(definition) => format!(
+                                    "{} · {}",
+                                    operations::definition_label(definition),
+                                    profile.summary()
+                                ),
+                                None => format!(
+                                    "{} · {}",
+                                    operations::profile_pair_label(profile),
+                                    profile.summary()
+                                ),
+                            };
                             ui.horizontal(|ui| {
                                 let linked_label = if count == 0 {
                                     format!("No operations linked to Profile {name}")
@@ -145,21 +176,29 @@ impl StencilApp {
                     });
             });
 
+        if toggle_new_profile {
+            new_profile_open = !new_profile_open;
+        }
+        if new_profile_open {
+            if let Some(anchor) = new_profile_anchor {
+                self.new_profile_popup(ui, anchor, &mut new_profile_open);
+            } else {
+                new_profile_open = false;
+            }
+        }
+        ui.data_mut(|data| data.insert_temp(open_id, new_profile_open));
+
         if let Some((index, anchor)) = recolor_click {
             self.toggle_profile_colour_popup(index, anchor);
         }
         if extract {
-            let found =
-                operations::extract_profiles(&mut self.prefs.profiles, &self.engine.doc.operations);
+            let found = operations::extract_profiles(
+                &mut self.prefs.profiles,
+                &mut self.prefs.definitions,
+                &self.engine.doc.operations,
+            );
             self.save_prefs();
-            self.status = if found.ids_exhausted {
-                format!(
-                    "extracted {} profile(s); no profile id is left for more",
-                    found.added
-                )
-            } else {
-                format!("extracted {} profile(s)", found.added)
-            };
+            self.status = extraction_status(&found);
         }
         if import {
             self.import_profiles();
@@ -176,13 +215,154 @@ impl StencilApp {
         }
     }
 
+    /// The New profile picker (OUT-07): "In use" reuses every definition already
+    /// in the registry, "Other" offers a pair whose definition is created once.
+    /// Arrow keys move between entries, Enter chooses, Escape closes.
+    fn new_profile_popup(&mut self, ui: &mut egui::Ui, anchor: egui::Response, open: &mut bool) {
+        let definitions: Vec<(u64, String)> = self
+            .prefs
+            .definitions
+            .iter()
+            .map(|definition| (definition.id, operations::definition_label(definition)))
+            .collect();
+        let other: Vec<(
+            stencilcraft_doc::Process,
+            stencilcraft_doc::Strategy,
+            String,
+        )> = operations::selectable_pairs(&self.prefs.definitions)
+            .into_iter()
+            .filter(|pair| !pair.defined)
+            .map(|pair| {
+                (
+                    pair.process,
+                    pair.strategy,
+                    operations::pair_label(pair.process, pair.strategy),
+                )
+            })
+            .collect();
+        let mut choice: Option<operations::DefinitionChoice> = None;
+        let mut entry_ids: Vec<egui::Id> = Vec::new();
+
+        let _ = craft_ui::popover::Popover::new("New profile", Bind::bound(open))
+            .opened_by(&anchor)
+            .show(ui, |ui, _| {
+                Text::new("In use").shade(Shade::Muted).show(ui);
+                for (id, label) in &definitions {
+                    let response = Button::new(format!("{label} profile"))
+                        .painted(label.clone())
+                        .variant(Variant::GHOST)
+                        .size(ControlSize::Sm)
+                        .show(ui)
+                        .response;
+                    entry_ids.push(response.id);
+                    if response.clicked() {
+                        choice = Some(operations::DefinitionChoice::Existing(*id));
+                    }
+                }
+                Text::new("Other").shade(Shade::Muted).show(ui);
+                if other.is_empty() {
+                    Text::new("Every tool and strategy is in use")
+                        .shade(Shade::Muted)
+                        .show(ui);
+                }
+                for (process, strategy, label) in &other {
+                    let response = Button::new(format!("{label} profile"))
+                        .painted(label.clone())
+                        .variant(Variant::GHOST)
+                        .size(ControlSize::Sm)
+                        .show(ui)
+                        .response;
+                    entry_ids.push(response.id);
+                    if response.clicked() {
+                        choice = Some(operations::DefinitionChoice::Pair(*process, *strategy));
+                    }
+                }
+            });
+
+        if let Some(focused) = ui.memory(|memory| memory.focused())
+            && let Some(index) = entry_ids.iter().position(|id| *id == focused)
+        {
+            let down = ui
+                .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown));
+            let up =
+                ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp));
+            if down || up {
+                let len = entry_ids.len();
+                let next = if down {
+                    (index + 1) % len
+                } else {
+                    (index + len - 1) % len
+                };
+                if let Some(id) = entry_ids.get(next) {
+                    ui.memory_mut(|memory| memory.request_focus(*id));
+                }
+            }
+        }
+
+        if let Some(choice) = choice {
+            self.status = self.create_profile_from_choice(choice);
+            *open = false;
+            anchor.request_focus();
+        }
+    }
+
+    /// Create one profile from the picker and report the outcome on the status
+    /// line. An existing definition is reused untouched.
+    fn create_profile_from_choice(&mut self, choice: operations::DefinitionChoice) -> String {
+        let kind = match choice {
+            operations::DefinitionChoice::Existing(id) => self
+                .prefs
+                .definitions
+                .iter()
+                .find(|definition| definition.id == id)
+                .and_then(|definition| {
+                    operations::kind_for(definition.process, definition.strategy)
+                }),
+            operations::DefinitionChoice::Pair(process, strategy) => {
+                operations::kind_for(process, strategy)
+            }
+        };
+        let color = kind
+            .map(operations::default_profile_color)
+            .unwrap_or("#9aa0a6");
+        match operations::new_profile_from_definition(
+            &mut self.prefs.definitions,
+            &mut self.prefs.profiles,
+            choice,
+            color,
+        ) {
+            Ok(index) => {
+                let name = self
+                    .prefs
+                    .profiles
+                    .get(index)
+                    .map(|profile| profile.name.clone())
+                    .unwrap_or_default();
+                self.save_prefs();
+                i18n::fill("created profile {name}", &[("name", &name)])
+            }
+            Err(error) => i18n::fill(
+                "could not create profile: {error}",
+                &[("error", &error.to_string())],
+            ),
+        }
+    }
+
     /// Apply a profile to the selected operations, asking first when any of
     /// them has a different kind or settings (OP-03).
     fn request_profile_link(&mut self, index: usize) {
+        let ids = self.selected_operation_ids();
+        self.request_profile_link_to(index, &ids);
+    }
+
+    /// Apply profile `index` to exactly `ids`, asking first when any of them has
+    /// a different kind or settings. The operation row's link glyph names its
+    /// own operation, so it never depends on what is selected.
+    pub(crate) fn request_profile_link_to(&mut self, index: usize, ids: &[u64]) {
         let Some(profile) = self.prefs.profiles.get(index) else {
             return;
         };
-        let ids = self.selected_operation_ids();
+        let ids = ids.to_vec();
         let name = profile.name.clone();
         if ids.is_empty() {
             self.status = format!("select an operation to link to Profile {name}");
@@ -194,7 +374,7 @@ impl StencilApp {
             .filter(|op| operations::profile_differs(op, profile))
             .count();
         if differing > 0 {
-            self.pending_profile_link = Some(index);
+            self.pending_profile_link = Some((index, ids));
             self.profile_link_dialog_open = true;
         } else {
             self.apply_profile_to_selection(index, &ids);
@@ -206,18 +386,37 @@ impl StencilApp {
             return;
         };
         for id in ids {
-            self.run_command(Command::Document(DocumentCommand::OperationSetKind {
-                id: *id,
-                kind: profile.kind,
-            }));
-            self.run_command(Command::Document(DocumentCommand::OperationSetSettings {
+            let Some(op) = self.engine.doc.operations.iter().find(|op| op.id == *id) else {
+                continue;
+            };
+            // The kind goes first: a strategy override is only legal on an engrave, so
+            // setting the profile's settings on a Cut is refused. Two cases keep the kind
+            // as it is: an operation already running Raster (the engine would not move it
+            // to a vector kind) and one whose kind already is the profile's.
+            let already_raster = op.settings.strategy == Some(stencilcraft_doc::Strategy::Raster);
+            let keeps_kind = already_raster || op.kind == profile.kind;
+            let mut commands = Vec::with_capacity(3);
+            if !keeps_kind {
+                commands.push(DocumentCommand::OperationSetKind {
+                    id: *id,
+                    kind: profile.kind,
+                });
+            }
+            commands.push(DocumentCommand::OperationSetSettings {
                 id: *id,
                 settings: profile.settings.clone(),
-            }));
-            self.run_command(Command::Document(DocumentCommand::OperationSetColor {
+                drop_incompatible_members: false,
+            });
+            commands.push(DocumentCommand::OperationSetColor {
                 id: *id,
                 color: Some(profile.color.clone()),
-            }));
+            });
+            for command in commands {
+                if let Err(error) = self.run_command_result(Command::Document(command)) {
+                    self.status = format!("could not link profile {}: {error}", profile.name);
+                    return;
+                }
+            }
             self.detached_ops.remove(id);
         }
         self.status = format!(
@@ -296,20 +495,34 @@ impl StencilApp {
         }
     }
 
-    /// Write the profile library to a JSON file the user picks (OP-03).
+    /// Write the profile library to a JSON file the user picks (OP-03). Only the
+    /// profiles importing can take back are written: a Guide profile or an entry
+    /// the loader could not read would make the whole file fail to import.
     #[cfg(not(target_arch = "wasm32"))]
     fn export_profiles(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
-            .set_file_name("profiles.json")
-            .save_file()
-        else {
+        let Some(path) = self.picker.save(&[], "profiles.json") else {
             return;
         };
-        let written = serde_json::to_string_pretty(&self.prefs.profiles)
+        let total = self.prefs.profiles.len();
+        let importable = exportable(&self.prefs.profiles);
+        let written = serde_json::to_string_pretty(&importable)
             .ok()
             .and_then(|json| std::fs::write(&path, json).ok());
         self.status = match written {
-            Some(()) => format!("exported profiles to {}", path.display()),
+            Some(()) => {
+                let mut status = format!(
+                    "exported {} profile(s) to {}",
+                    importable.len(),
+                    path.display()
+                );
+                if importable.len() < total {
+                    status.push_str(&format!(
+                        "; {} not importable omitted",
+                        total - importable.len()
+                    ));
+                }
+                status
+            }
             None => "could not export profiles".to_string(),
         };
     }
@@ -317,10 +530,7 @@ impl StencilApp {
     /// Merge profiles from a JSON file, skipping kinds+settings already present.
     #[cfg(not(target_arch = "wasm32"))]
     fn import_profiles(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("Profiles", &["json"])
-            .pick_file()
-        else {
+        let Some(path) = self.picker.open(&[("Profiles", &["json"])]) else {
             return;
         };
         let parsed = std::fs::read_to_string(&path)
@@ -328,37 +538,31 @@ impl StencilApp {
             .and_then(|text| serde_json::from_str::<Vec<operations::Profile>>(&text).ok());
         match parsed {
             Some(profiles) => {
-                let mut added = 0;
-                let mut skipped = 0;
-                for mut profile in profiles {
-                    let key = operations::profile_key(profile.kind, &profile.settings);
-                    if self
-                        .prefs
-                        .profiles
-                        .iter()
-                        .any(|p| operations::profile_key(p.kind, &p.settings) == key)
-                    {
-                        continue;
-                    }
-                    if profile.id == 0 || self.prefs.profiles.iter().any(|p| p.id == profile.id) {
-                        let Some(id) = operations::next_profile_id(&self.prefs.profiles) else {
-                            skipped += 1;
-                            continue;
-                        };
-                        profile.id = id;
-                    }
-                    if profile.color.is_empty() {
-                        profile.color = "#9aa0a6".to_string();
-                    }
-                    self.prefs.profiles.push(profile);
-                    added += 1;
-                }
+                let outcome = import_profile_list(
+                    profiles,
+                    &mut self.prefs.definitions,
+                    &mut self.prefs.profiles,
+                );
                 self.save_prefs();
-                self.status = if skipped > 0 {
-                    format!("imported {added} profile(s); {skipped} skipped, no profile id left")
+                let mut status = if outcome.refused {
+                    format!(
+                        "not imported: more than {} profiles in the file",
+                        operations::MAX_SAVED_PROFILES
+                    )
                 } else {
-                    format!("imported {added} profile(s)")
+                    format!("imported {} profile(s)", outcome.added)
                 };
+                if outcome.skipped > 0 {
+                    status.push_str(&format!("; {} skipped", outcome.skipped));
+                }
+                if outcome.over_capacity > 0 {
+                    status.push_str(&format!(
+                        "; {} left out, the library holds {} profiles",
+                        outcome.over_capacity,
+                        operations::MAX_SAVED_PROFILES
+                    ));
+                }
+                self.status = status;
             }
             None => self.status = "could not import profiles".to_string(),
         }
@@ -373,6 +577,119 @@ impl StencilApp {
     fn export_profiles(&mut self) {
         self.status = "exporting profiles needs the desktop app".to_string();
     }
+}
+
+/// The profiles a file can carry and a later import can take back: readable, and
+/// with a real `(process, strategy)` pair. Guide and unknown kinds are left out,
+/// matching [`import_profile_list`]'s skip rule, so export and import agree.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn exportable(
+    profiles: &operations::Lenient<operations::Profile>,
+) -> Vec<&operations::Profile> {
+    profiles
+        .iter()
+        .filter(|profile| operations::pair_for_settings(profile.kind, &profile.settings).is_some())
+        .collect()
+}
+
+/// What importing a profile list did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ImportOutcome {
+    pub added: usize,
+    pub skipped: usize,
+    /// Profiles left out because the library was already at its saved-profile cap.
+    pub over_capacity: usize,
+    pub refused: bool,
+}
+
+/// Merge a parsed profile list into the library. A file over the saved-profile
+/// cap is refused whole, so a huge import changes nothing. Each profile needs a
+/// real `(process, strategy)` pair; a Guide or unknown kind is skipped. Existing
+/// kind+settings are skipped, a missing, duplicated or unstorable id gets the
+/// next free one, and the definition is reused or created by pair. The library
+/// never grows past [`operations::MAX_SAVED_PROFILES`]: the entries that do not
+/// fit are counted in [`ImportOutcome::over_capacity`].
+pub fn import_profile_list(
+    imported: Vec<operations::Profile>,
+    definitions: &mut operations::Lenient<operations::Definition>,
+    profiles: &mut operations::Lenient<operations::Profile>,
+) -> ImportOutcome {
+    let mut outcome = ImportOutcome::default();
+    if imported.len() > operations::MAX_SAVED_PROFILES {
+        outcome.refused = true;
+        return outcome;
+    }
+    for mut profile in imported {
+        let Some((process, strategy)) =
+            operations::pair_for_settings(profile.kind, &profile.settings)
+        else {
+            outcome.skipped += 1;
+            continue;
+        };
+        if profiles.iter().any(|p| {
+            operations::profile_key(p.kind, &p.settings)
+                == operations::profile_key(profile.kind, &profile.settings)
+        }) {
+            outcome.skipped += 1;
+            continue;
+        }
+        if profiles.len() >= operations::MAX_SAVED_PROFILES {
+            outcome.over_capacity += 1;
+            continue;
+        }
+        if profile.id == 0
+            || profile.id >= operations::MAX_PROFILE_ID
+            || profiles.iter().any(|p| p.id == profile.id)
+        {
+            let Some(id) = operations::next_profile_id(&profiles[..]) else {
+                outcome.skipped += 1;
+                continue;
+            };
+            profile.id = id;
+        }
+        profile.definition =
+            operations::ensure_definition(definitions, profiles, process, strategy);
+        if profile.color.is_empty() {
+            profile.color = "#9aa0a6".to_string();
+        }
+        profiles.push(profile);
+        outcome.added += 1;
+    }
+    outcome
+}
+
+/// The status line for an extraction: what was added, what was reused, and
+/// anything the user should know (skipped operations, used-up ids).
+pub fn extraction_status(found: &operations::Extraction) -> String {
+    let mut parts = Vec::new();
+    if found.added == 0 {
+        parts.push("no new profiles".to_string());
+    } else {
+        parts.push(format!("extracted {} profile(s)", found.added));
+    }
+    if found.created_definitions > 0 {
+        parts.push(format!("{} new definition(s)", found.created_definitions));
+    }
+    if found.reused_definitions > 0 {
+        parts.push(format!("{} reused definition(s)", found.reused_definitions));
+    }
+    if found.skipped_non_finite > 0 {
+        parts.push(format!(
+            "{} skipped (non-finite settings)",
+            found.skipped_non_finite
+        ));
+    }
+    if found.skipped_at_capacity > 0 {
+        parts.push(format!(
+            "{} left out, the library holds {} profiles",
+            found.skipped_at_capacity,
+            operations::MAX_SAVED_PROFILES
+        ));
+    }
+    if found.ids_exhausted {
+        parts.push("no profile id is left for more".to_string());
+    }
+    parts.join("; ")
 }
 
 #[cfg(test)]
@@ -401,6 +718,94 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn picking_an_existing_definition_adds_one_profile_and_reuses_the_registry() {
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx).unwrap();
+        let mut app = StencilApp::new(None);
+        let definition = app
+            .prefs
+            .definitions
+            .first()
+            .map(|definition| definition.id)
+            .expect("the base profiles seed at least one definition");
+        let definitions_before = app.prefs.definitions.len();
+        let profiles_before = app.prefs.profiles.len();
+
+        let status =
+            app.create_profile_from_choice(operations::DefinitionChoice::Existing(definition));
+
+        assert!(status.starts_with("created profile"));
+        assert_eq!(app.prefs.profiles.len(), profiles_before + 1);
+        assert_eq!(
+            app.prefs.definitions.len(),
+            definitions_before,
+            "In use keeps its length"
+        );
+        assert_eq!(app.prefs.profiles[profiles_before].definition, definition);
+    }
+
+    #[test]
+    fn linking_a_profile_to_a_photo_operation_keeps_its_raster_kind() {
+        use stencilcraft_doc::{OperationKind, RasterSettings, Strategy};
+
+        let mut app = StencilApp::new(None);
+        app.place_image(stencilcraft_doc::RasterImage {
+            id: 0,
+            name: "cat-photo.png".to_string(),
+            x_mm: 0.0,
+            y_mm: 0.0,
+            width_mm: 10.0,
+            height_mm: 10.0,
+            rotation_deg: 0.0,
+            width_px: 120,
+            height_px: 144,
+            png_base64: String::new().into(),
+            original_png_base64: None,
+        });
+        let image = app.engine.doc.images[0].id;
+        // Creating the operation is the person's action: a Raster Engrave over the photo.
+        app.run_command_result(Command::Document(DocumentCommand::OperationCreate {
+            name: "Photo".to_string(),
+            kind: OperationKind::Engrave,
+            settings: stencilcraft_doc::OperationSettings {
+                strategy: Some(Strategy::Raster),
+                raster: Some(RasterSettings::default()),
+                ..Default::default()
+            },
+            color: None,
+            icon: None,
+            members: vec![image],
+        }))
+        .expect("operation.create");
+        let op = app.engine.doc.operations[0].id;
+
+        // A weak Raster profile: the same kind and strategy the photo operation
+        // runs, with settings of its own, so the link only changes numbers.
+        let mut profile =
+            operations::Profile::new(9, 0, "Photo draft", OperationKind::Engrave, "#9aa0a6");
+        profile.settings = stencilcraft_doc::OperationSettings {
+            strategy: Some(Strategy::Raster),
+            raster: Some(RasterSettings {
+                line_interval_mm: 0.3,
+                ..RasterSettings::default()
+            }),
+            ..Default::default()
+        };
+        app.prefs.profiles.push(profile);
+        let index = app.prefs.profiles.len() - 1;
+        app.apply_profile_to_selection(index, &[op]);
+
+        let op = &app.engine.doc.operations[0];
+        assert_eq!(op.members, vec![image]);
+        assert_eq!(op.effective_strategy(), Strategy::Raster);
+        assert_eq!(
+            op.settings.raster.as_ref().map(|r| r.line_interval_mm),
+            Some(0.3)
+        );
+        assert!(app.status.contains("linked"), "status: {}", app.status);
+    }
+
+    #[test]
     fn opening_another_profile_swatch_commits_the_pending_colour_first() {
         with_pending_profile_edit(|app, anchor| {
             assert!(app.prefs.profiles.len() >= 2);
@@ -411,5 +816,176 @@ pub(crate) mod tests {
             assert!(!app.color_popup_dirty);
             assert_ne!(app.color_popup_value, RED);
         });
+    }
+
+    fn imported(
+        name: &str,
+        kind: stencilcraft_doc::OperationKind,
+        power: f64,
+    ) -> operations::Profile {
+        let mut profile = operations::Profile::new(0, 0, name, kind, "");
+        profile.settings = stencilcraft_doc::OperationSettings {
+            power,
+            ..Default::default()
+        };
+        profile
+    }
+
+    #[test]
+    fn import_profiles_skips_existing_and_fills_ids() {
+        let mut definitions = operations::Lenient::default();
+        let mut profiles = operations::Lenient::default();
+        let outcome = import_profile_list(
+            vec![
+                imported("A", stencilcraft_doc::OperationKind::Cut, 10.0),
+                imported("B", stencilcraft_doc::OperationKind::Cut, 10.0),
+                imported("C", stencilcraft_doc::OperationKind::Cut, 11.0),
+                imported("D", stencilcraft_doc::OperationKind::Engrave, 20.0),
+            ],
+            &mut definitions,
+            &mut profiles,
+        );
+        assert_eq!(outcome.added, 3);
+        assert_eq!(outcome.skipped, 1);
+        assert!(!outcome.refused);
+        assert_eq!(profiles.len(), 3);
+        assert_eq!(definitions.len(), 2);
+        for profile in profiles.iter() {
+            assert_ne!(profile.id, 0);
+            assert_ne!(profile.definition, 0);
+            assert_eq!(profile.color, "#9aa0a6", "missing colour gets the default");
+            assert!(definitions.iter().any(|d| d.id == profile.definition));
+        }
+        assert_eq!(
+            profiles[0].definition, profiles[1].definition,
+            "two Cut profiles share one definition"
+        );
+        assert_ne!(profiles[0].definition, profiles[2].definition);
+    }
+
+    #[test]
+    fn import_profiles_skips_guide_and_unknown_kinds() {
+        let mut definitions = operations::Lenient::default();
+        let mut profiles = operations::Lenient::default();
+        let outcome = import_profile_list(
+            vec![imported(
+                "Guide",
+                stencilcraft_doc::OperationKind::Guide,
+                10.0,
+            )],
+            &mut definitions,
+            &mut profiles,
+        );
+        assert_eq!(outcome.added, 0);
+        assert_eq!(outcome.skipped, 1);
+        assert!(profiles.is_empty());
+        assert!(definitions.is_empty());
+    }
+
+    #[test]
+    fn import_profiles_stops_at_the_remaining_capacity() {
+        let mut definitions = operations::Lenient::default();
+        let mut profiles = operations::Lenient::default();
+        for n in 0..operations::MAX_SAVED_PROFILES - 1 {
+            let mut profile = operations::Profile::new(
+                n as u64 + 2,
+                0,
+                format!("P{n}"),
+                stencilcraft_doc::OperationKind::Cut,
+                "#000000",
+            );
+            profile.settings.power = 50.0 + n as f64;
+            profiles.push(profile);
+        }
+        let outcome = import_profile_list(
+            vec![
+                imported("New A", stencilcraft_doc::OperationKind::Cut, 10.0),
+                imported("New B", stencilcraft_doc::OperationKind::Cut, 11.0),
+                imported("New C", stencilcraft_doc::OperationKind::Engrave, 12.0),
+            ],
+            &mut definitions,
+            &mut profiles,
+        );
+        assert_eq!(outcome.added, 1, "only the last free slot is filled");
+        assert_eq!(outcome.over_capacity, 2);
+        assert_eq!(profiles.len(), operations::MAX_SAVED_PROFILES);
+    }
+
+    #[test]
+    fn import_profiles_reassigns_an_id_too_large_to_hand_out_again() {
+        let mut definitions = operations::Lenient::default();
+        let mut profiles = operations::Lenient::default();
+        let mut profile = imported("Max", stencilcraft_doc::OperationKind::Cut, 10.0);
+        profile.id = u64::MAX;
+        let outcome = import_profile_list(vec![profile], &mut definitions, &mut profiles);
+        assert_eq!(outcome.added, 1);
+        assert_ne!(profiles[0].id, u64::MAX);
+        assert!(profiles[0].id < operations::MAX_PROFILE_ID);
+        assert_eq!(
+            operations::next_profile_id(&profiles[..]),
+            Some(profiles[0].id + 1),
+            "the library can still hand out ids after the import"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn export_omits_guide_profiles_and_unreadable_entries() {
+        let mut cut = imported("Cut", stencilcraft_doc::OperationKind::Cut, 10.0);
+        cut.id = 1;
+        let guide = imported("Guide", stencilcraft_doc::OperationKind::Guide, 10.0);
+        let mut list = serde_json::to_value(vec![cut, guide]).unwrap();
+        list.as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({ "id": "not a number" }));
+        let loaded: operations::Lenient<operations::Profile> =
+            serde_json::from_value(list).unwrap();
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded.unreadable_len(), 1);
+
+        let exportable = exportable(&loaded);
+        assert_eq!(exportable.len(), 1, "only the importable Cut profile");
+        assert_eq!(exportable[0].name, "Cut");
+        let json = serde_json::to_string(&exportable).unwrap();
+        let back: Vec<operations::Profile> = serde_json::from_str(&json)
+            .expect("what we export is a plain profile list import can read");
+        assert_eq!(back.len(), 1);
+        assert_eq!(back[0].name, "Cut");
+    }
+
+    #[test]
+    fn import_profiles_refuses_an_oversized_list_without_changing_anything() {
+        let mut definitions = operations::Lenient::default();
+        let mut profiles = operations::Lenient::default();
+        let huge = (0..=operations::MAX_SAVED_PROFILES)
+            .map(|n| imported("P", stencilcraft_doc::OperationKind::Cut, n as f64))
+            .collect();
+        let outcome = import_profile_list(huge, &mut definitions, &mut profiles);
+        assert!(outcome.refused);
+        assert_eq!(outcome.added, 0);
+        assert!(profiles.is_empty());
+        assert!(definitions.is_empty());
+    }
+
+    #[test]
+    fn extraction_status_reports_what_happened() {
+        assert_eq!(
+            extraction_status(&operations::Extraction::default()),
+            "no new profiles"
+        );
+        let status = extraction_status(&operations::Extraction {
+            added: 2,
+            reused_definitions: 1,
+            created_definitions: 1,
+            skipped_non_finite: 1,
+            skipped_at_capacity: 1,
+            ids_exhausted: true,
+        });
+        assert!(status.contains("extracted 2 profile(s)"));
+        assert!(status.contains("1 new definition(s)"));
+        assert!(status.contains("1 reused definition(s)"));
+        assert!(status.contains("non-finite"));
+        assert!(status.contains("1 left out"));
+        assert!(status.contains("no profile id is left"));
     }
 }

@@ -2471,7 +2471,9 @@ impl StencilApp {
         if let Some(store) = self.settings_store.as_mut() {
             let p = self.prefs.clone();
             store.update(|val| *val = p);
-            let _ = store.flush();
+            if let Err(error) = store.flush() {
+                log::warn!("could not save preferences: {error}");
+            }
         }
     }
 

@@ -291,5 +291,28 @@ clean-room posture for studying Silhouette Studio and Cricut Design Space.
     window chrome, selection or kerf preview, and edits still cannot be applied until the
     window draws again (the headless session could run them off the UI thread).
 
+51. **Embroidery export**: `run --export OUT.pes`, `export.pes` and File › Export write
+    outlines to a PES file, one colour block per operation: as satin bands where a shape's
+    line is 1 mm or wider (`shapes.set-stroke-width`, Panels › Stroke) and as running
+    stitch otherwise ([`formats/pes.md`](formats/pes.md)). A shape with a fill is filled
+    under its outline, as tatami, split satin, cross stitch or open rows; the stitch goes by
+    the operation's colour (Operation settings › Embroidery fill, `--fill-for`, `fills`).
+    Missing: line widths from SVG import
+    (`stroke-width` is not read; the shared reader does not report it); a fill stitch kept
+    in the document or set per shape (the document has no field for it, so the choice lives
+    in the app preferences and the export call; a field on the operation in craft-libs would
+    also serve a laser hatch fill, which does not exist either: Engrave follows outlines);
+    underlay and pull compensation under fills and satin bands; travel hidden under a fill
+    (the needle leaves the fabric between a fill's sections); pointed
+    corners and splitting of wide bands; a test on a real machine and in another
+    program (the files are only read back by our own test decoder); thread colours (the
+    file names machine palette entries by number and we have no table of that palette);
+    sewing order that shortens travel (contours are sewn
+    in document order); a desktop dialog for stitch length, satin spacing, the standard
+    fill and hoop (the menu entry uses the defaults); a stitch preview on the canvas (a
+    fill shows as its fill colour); the fill controls looked at in the running app (covered
+    by a headless UI test only);
+    other stitch formats (DST, EXP, JEF); and embroidery import (craft-libs #3656).
+
 The menu-bar placement and proposed engine command for each of these is in
 [`menu-map.md`](menu-map.md).

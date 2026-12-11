@@ -330,13 +330,29 @@ fn print_help() {
     println!("  run --in FILE [--apply-kerf MM] [--tile-sheet WxH] [--overlap MM]");
     println!("      [--tile-prefix PREFIX] [--tile-marks] --export OUT");
     println!(
-        "      Export is .svg, .svgz, .dxf, .gcode, .pdf, .png or .jpg (--dpi N, default 300);"
+        "      Export is .svg, .svgz, .dxf, .gcode, .pdf, .png, .jpg (--dpi N, default 300) or .pes;"
     );
     println!("      with --tile-sheet the tiles go");
     println!("      to PREFIX-00.svg … (tiles export as SVG, open in the app to inspect).");
     println!("      --tile-marks stamps registration brackets and overlap guides on each sheet.");
     println!("      G-code profile: --feed MM_PER_MIN --power S --engrave-power S");
     println!("      --passes N --ramp --laser-mode dynamic|constant.");
+    println!("      Embroidery (.pes, every contour sewn along its outline, one colour block per");
+    println!("      operation; no thread colours): --stitch-length MM (default 2.5)");
+    println!("      --hoop WxH (default 100x100) --no-lock-stitches. A shape whose line is 1 mm");
+    println!("      or wider (shapes.set-stroke-width) is sewn as a satin band of that width:");
+    println!("      --line-width MM for shapes that carry none, --satin-spacing MM (default 0.4).");
+    println!(
+        "      A shape with a fill colour is filled under its outline: --fill tatami (default),"
+    );
+    println!(
+        "      split-satin, cross, open or none; --fill-spacing MM between rows (default 0.4,"
+    );
+    println!(
+        "      open 2; for cross the size of a cross, default 2); --fill-angle DEG (default 0)."
+    );
+    println!("      --fill-for COLOUR=STITCH[,SPACING[,ANGLE]] gives the operations of one colour");
+    println!("      their own fill, e.g. --fill-for '#ff0000=cross,2.5' (repeatable).");
     println!("  tile-preview --in FILE --sheet WxH --out PAGE.svg");
     println!("      [--overlap MM] [--columns N] [--scale N] [--marks]");
     println!("      Every sheet of the tiling on one framed page, for inspection before cutting.");

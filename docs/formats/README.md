@@ -38,9 +38,11 @@ pub trait FormatHandler: Sync {
 | Silhouette Studio `.studio` (v2), `.studio3` (v3) | `crates/studio` over craft-libs' `craft-silhouette-studio` | lossy | none yet | [silhouette-studio.md](silhouette-studio.md). Protected store designs are rejected |
 | Silhouette/Graphtec GSD, GSP | none yet | none | none | no samples yet |
 | SVG / SVGZ | `crates/svg` | yes | yes | SVGZ compression and text decoding are shared through `craft-svg` |
+| Brother PES embroidery `.pes` (version 1) | `crates/embroidery` | none | lossy | [pes.md](pes.md). Export only, outside the `FormatHandler` seam: outlines as running stitch, or as satin bands where a shape has a line width; fills as tatami, split satin, cross stitch or open rows; no underlay, no thread colours. Not yet checked on a machine |
 
 Wired in: CLI `import --in FILE` and every `--in FILE` (`run`, `tile-preview`, `cut`,
-`print-cut`), and MCP `doc.open` / `doc_open`.
+`print-cut`), and MCP `doc.open` / `doc_open`. PES export is wired in as CLI
+`run --export OUT.pes`, MCP `export.pes` / `export_pes` and the desktop File › Export menu.
 
 ## Vendor file compatibility
 

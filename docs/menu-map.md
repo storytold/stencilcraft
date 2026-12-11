@@ -50,6 +50,7 @@ Send and Close Tab. Saving to the vendor library and cloud is replaced by local 
 | Save a Copy… | — | VC | have | app: save current artwork without changing its open file or save point |
 | Save Selection As… | — | SS | missing | app: write selected shapes |
 | Export › SVG, Print & Cut SVG, DXF, G-code, Tiled SVG | — | ours/SS Business | have | app: `stencilcraft-svg/dxf/gcode/tiling` |
+| Export › Embroidery Stitches (PES) | — | ours | partial: outlines as running stitch or satin bands by line width, default settings | app: `stencilcraft-embroidery` |
 | Export › PDF, PNG, JPEG | — | SS Business | missing | app: new exporters |
 | Library › (open a local design folder) | — | SS | missing | app |
 | Scan… (scan-to-cut) | — | SS (PixScan) | missing | app |

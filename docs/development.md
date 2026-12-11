@@ -132,6 +132,11 @@ into `x, y`). `flow` may also be `{"kind": "on-path", "path": <a path, as a shap
 - **DXF**: ASCII R14 subset, `LWPOLYLINE` entities in modelspace, `$INSUNITS` = mm.
 - **G-code**: `G21`/`G90` modality, one subpath at a time (`G0` travel, `G1` cut with a
   configured feed rate and power). Machine profiles with the same output shape come later.
+- **PES embroidery**: every contour of every visible operation, as a satin band where the
+  shape's line is 1 mm or wider and as running stitch otherwise, one colour block per
+  operation, positions in 0.1 mm steps. A shape with a fill is filled under its outline
+  (tatami, split satin, cross stitch or open rows, chosen by the operation's colour); details and what
+  is left out are in [`formats/pes.md`](formats/pes.md).
 
 ## Kerf width
 

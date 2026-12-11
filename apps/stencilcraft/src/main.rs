@@ -64,6 +64,7 @@ mod design_file_compatibility;
 mod distort_tool;
 mod doc_tabs;
 mod effects;
+mod embroidery_fills;
 mod erase_colour;
 mod file_menu;
 mod framework;
@@ -234,6 +235,8 @@ pub struct UserPrefs {
     /// Operation profiles (OP-03), shared across documents. An operation is
     /// linked to a profile when its kind and settings match it.
     pub profiles: Vec<operations::Profile>,
+    /// Embroidery fill stitches by operation colour (Operation settings › Embroidery fill).
+    pub embroidery_fills: Vec<embroidery_fills::EmbroideryFill>,
 }
 
 fn default_language() -> String {
@@ -322,6 +325,7 @@ impl Default for UserPrefs {
                 .iter()
                 .map(|(id, kind, name, color)| operations::Profile::new(*id, *name, *kind, *color))
                 .collect(),
+            embroidery_fills: Vec::new(),
         }
     }
 }
@@ -997,6 +1001,7 @@ pub enum TopMenuAction {
     ExportPrintCutSvg,
     ExportDxf,
     ExportGcode,
+    ExportPes,
     ExportTiledSvg,
     Undo,
     Redo,
@@ -4749,6 +4754,7 @@ impl StencilApp {
                     }
                 }
             }
+            TopMenuAction::ExportPes => self.export_embroidery_dialog(),
             TopMenuAction::ExportTiledSvg => {
                 if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                     // Sheets carry registration marks: tiled jobs are assembled by hand.

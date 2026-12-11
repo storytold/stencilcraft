@@ -104,7 +104,9 @@ Explore two original designs created from blank documents using StencilCraft’s
   Fallible operations return `Result`; errors become calm messages, never aborts. The
   document reader is corpus-tested against thousands of malformed inputs.
 - **Documented format.** The native document is plain JSON with the extension
-  `.stencilcraft`; the current shared document format is version 2. SVG, DXF R14 and G-code export.
+  `.stencilcraft`; the current shared document format is version 2. SVG, DXF R14 and G-code export,
+  and PES embroidery export of outlines as running stitch or, for shapes with a line width,
+  as satin bands.
 - **Agent-native.** The CLI doubles as a JSON-lines control channel and MCP server, so
   agents can load, edit, kerf-apply, tile, export and *dry-run cut* files the way a person
   does — or drive the window that is already open.
@@ -139,7 +141,9 @@ list of what's missing.
 
 **Where we are: scaffold+.** The document model and `.stencilcraft` round trip, kerf
 compensation (miter, round and bevel joins), sheet tiling with registration marks, and
-SVG/DXF/G-code exports work and are tested. The engine has replicate (side, array, fill,
+SVG/DXF/G-code exports work and are tested. A PES embroidery export sews outlines as running
+stitch, as satin bands where a shape has a line width, and fills shapes that have a fill (tatami, split satin, cross stitch or open rows; no underlay, no thread colours); it is covered by tests but not yet checked on a machine.
+The engine has replicate (side, array, fill,
 mirror, rotate copies), offsets, Pathfinder, alignment, path editing (break, join, close,
 average, merge and delete nodes, node and segment types, simplify, outline stroke),
 compound paths, locked and hidden shapes, and selection queries, all reachable from MCP and
@@ -160,7 +164,7 @@ click/box/lasso selection, an inspector, kerf preview, saves and opens files, an
 clipping/masks/filters), then the kerf offset hardening pass, then bridges and
 machine transports. The ranked list is in [`docs/gaps.md`](docs/gaps.md).
 
-**Workspace:** `crates/{geom, color, doc, kerf, tiling, svg, dxf, gcode, engine, machine, mcp, ui-egui, testkit}`
+**Workspace:** `crates/{geom, color, doc, kerf, tiling, svg, dxf, gcode, embroidery, engine, machine, mcp, ui-egui, testkit}`
 and `apps/{stencilcraft, stencilcraft-cli}`. The egui frontend is its own crate, so the
 UI can be swapped without touching the engine.
 

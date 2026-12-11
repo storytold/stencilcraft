@@ -278,6 +278,15 @@ impl Session {
                     .map_err(|e| ProtocolError::Bad(format!("{path}: {e}")))?;
                 Ok(serde_json::json!({ "path": path }))
             }
+            "export.pes" => {
+                let path = str_param(params, "path")?;
+                let settings = embroidery_settings(params, &path)?;
+                let exported = stencilcraft_embroidery::export(&self.engine.doc, &settings)
+                    .map_err(|e| ProtocolError::Bad(e.to_string()))?;
+                std::fs::write(&path, &exported.bytes)
+                    .map_err(|e| ProtocolError::Bad(format!("{path}: {e}")))?;
+                Ok(embroidery_report(&path, &exported.report))
+            }
             "tile.run" => {
                 let path = str_param(params, "path")?;
                 let sheet_w = f64_param(params, "sheet_w")?;
@@ -506,6 +515,7 @@ fn tool_method(name: &str) -> Option<&'static str> {
         "export_svg" => Some("export.svg"),
         "export_dxf" => Some("export.dxf"),
         "export_gcode" => Some("export.gcode"),
+        "export_pes" => Some("export.pes"),
         "tile_run" => Some("tile.run"),
         "tile_preview" => Some("tile.preview"),
         "export_print_sheet" => Some("export.print-sheet"),
@@ -1549,6 +1559,30 @@ fn mcp_tools() -> Vec<serde_json::Value> {
             json!(["path"]),
         ),
         (
+            "export_pes",
+            "Export the current document as a Brother PES embroidery file: every shape of every visible operation, one colour block per operation in document order. A shape that has a fill (shapes_set_production fill_color) is filled first, then every contour is sewn as a satin band where the shape's line width (shapes_set_stroke_width) is 1 mm or more and as running stitch otherwise. Underlay and thread colours are not written; the result lists the colour blocks and says what was left out. Optional: fill (how shapes with a fill are filled: \"tatami\" close rows of staggered stitches, the default; \"split-satin\" close rows from edge to edge, divided where longer than 7 mm; \"cross\" a grid of crosses; \"open\" rows set apart; \"none\" leaves fills out), fill_spacing (mm between rows, 0.2-10, default 0.4, open 2; for cross the size of one cross, 1-8, default 2), fill_angle (degrees of the rows to the horizontal, default 0), fills (a list of {colour, fill, spacing?, angle?}: the fill of every operation whose colour is `colour`, #rrggbb, in place of `fill`; this is how different operations get different fill stitches), stitch_length (mm, 0.5-12, default 2.5), hoop ([width, height] in mm, default [100, 100]; a design that does not fit is refused), line_width (mm, 0-100: the line width of shapes that carry none; a shape whose line is 1 mm or wider is sewn as a satin band of that width, up to 10 mm, any other as running stitch), satin_spacing (mm along the line between satin stitches, 0.2-5, default 0.4), lock_stitches (boolean, default true), travel (\"trim\" or \"jump\" between contours, default trim), label (design name, up to 8 characters; default: the file name).",
+            json!({
+                "path": path,
+                "stitch_length": number,
+                "line_width": number,
+                "satin_spacing": number,
+                "fill": json!({"type": "string", "enum": ["tatami", "split-satin", "cross", "open", "none"]}),
+                "fill_spacing": number,
+                "fill_angle": number,
+                "fills": json!({"type": "array", "items": {"type": "object", "properties": {
+                    "colour": {"type": "string"},
+                    "fill": {"type": "string", "enum": ["tatami", "split-satin", "cross", "open", "none"]},
+                    "spacing": {"type": "number"},
+                    "angle": {"type": "number"},
+                }, "required": ["colour", "fill"]}}),
+                "hoop": json!({"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}),
+                "lock_stitches": json!({"type": "boolean"}),
+                "travel": json!({"type": "string", "enum": ["trim", "jump"]}),
+                "label": json!({"type": "string"}),
+            }),
+            json!(["path"]),
+        ),
+        (
             "tile_run",
             "Export tiled SVGs using a filename prefix and sheet dimensions in millimetres. Set marks to true to stamp registration marks on each sheet.",
             json!({"path": path, "sheet_w": number, "sheet_h": number, "overlap": number, "marks": json!({"type": "boolean"})}),
@@ -1733,6 +1767,193 @@ fn gcode_settings(
         })?;
     }
     Ok(settings)
+}
+
+/// Embroidery knobs from a request, with every unset one at its default. Ranges are the
+/// exporter's business, so an out-of-range value comes back as a normal tool error.
+fn embroidery_settings(
+    params: &serde_json::Value,
+    path: &str,
+) -> Result<stencilcraft_embroidery::EmbroiderySettings, ProtocolError> {
+    let mut settings = stencilcraft_embroidery::EmbroiderySettings::default();
+    match params.get("stitch_length") {
+        None | Some(serde_json::Value::Null) => {}
+        Some(value) => {
+            settings.stitch_length_mm = value.as_f64().ok_or_else(|| {
+                ProtocolError::Bad("export.pes: `stitch_length` must be a number of mm".to_string())
+            })?;
+        }
+    }
+    match params.get("satin_spacing") {
+        None | Some(serde_json::Value::Null) => {}
+        Some(value) => {
+            settings.satin_spacing_mm = value.as_f64().ok_or_else(|| {
+                ProtocolError::Bad("export.pes: `satin_spacing` must be a number of mm".to_string())
+            })?;
+        }
+    }
+    match params.get("line_width") {
+        None | Some(serde_json::Value::Null) => {}
+        Some(value) => {
+            settings.line_width_mm = Some(value.as_f64().ok_or_else(|| {
+                ProtocolError::Bad("export.pes: `line_width` must be a number of mm".to_string())
+            })?);
+        }
+    }
+    match params.get("fill") {
+        None | Some(serde_json::Value::Null) => {}
+        Some(value) => {
+            settings.fill = match value.as_str() {
+                Some("none") => None,
+                Some(name) => Some(
+                    stencilcraft_embroidery::FillStitch::parse(name).ok_or_else(|| {
+                        ProtocolError::Bad(format!(
+                            "export.pes: `fill` must be tatami, split-satin, cross, open or none (got {name})"
+                        ))
+                    })?,
+                ),
+                None => {
+                    return Err(ProtocolError::Bad(
+                        "export.pes: `fill` must be tatami, split-satin, cross, open or none"
+                            .to_string(),
+                    ));
+                }
+            };
+        }
+    }
+    match params.get("fill_spacing") {
+        None | Some(serde_json::Value::Null) => {}
+        Some(value) => {
+            settings.fill_spacing_mm = Some(value.as_f64().ok_or_else(|| {
+                ProtocolError::Bad("export.pes: `fill_spacing` must be a number of mm".to_string())
+            })?);
+        }
+    }
+    match params.get("fill_angle") {
+        None | Some(serde_json::Value::Null) => {}
+        Some(value) => {
+            settings.fill_angle_deg = value.as_f64().ok_or_else(|| {
+                ProtocolError::Bad(
+                    "export.pes: `fill_angle` must be a number of degrees".to_string(),
+                )
+            })?;
+        }
+    }
+    match params.get("fills") {
+        None | Some(serde_json::Value::Null) => {}
+        Some(value) => {
+            let bad = || {
+                ProtocolError::Bad(
+                    "export.pes: `fills` must be a list of {colour, fill, spacing?, angle?}, with `colour` as #rrggbb and `fill` one of tatami, split-satin, cross, open or none"
+                        .to_string(),
+                )
+            };
+            for entry in value.as_array().ok_or_else(bad)? {
+                let colour = entry
+                    .get("colour")
+                    .and_then(|c| c.as_str())
+                    .ok_or_else(bad)?;
+                let fill = match entry.get("fill").and_then(|f| f.as_str()).ok_or_else(bad)? {
+                    "none" => None,
+                    name => Some(stencilcraft_embroidery::FillStitch::parse(name).ok_or_else(bad)?),
+                };
+                let number = |key: &str| match entry.get(key) {
+                    None | Some(serde_json::Value::Null) => Ok(None),
+                    Some(value) => value.as_f64().map(Some).ok_or_else(bad),
+                };
+                settings
+                    .colour_fills
+                    .push(stencilcraft_embroidery::ColourFill {
+                        colour: colour.to_string(),
+                        fill,
+                        spacing_mm: number("spacing")?,
+                        angle_deg: number("angle")?,
+                    });
+            }
+        }
+    }
+    match params.get("hoop") {
+        None | Some(serde_json::Value::Null) => {}
+        Some(value) => {
+            // Exactly two numbers: an entry that is not one makes the list wrong, it is not
+            // skipped.
+            let sides = match value.as_array().map(Vec::as_slice) {
+                Some([width, height]) => width.as_f64().zip(height.as_f64()),
+                _ => None,
+            };
+            let Some((width_mm, height_mm)) = sides else {
+                return Err(ProtocolError::Bad(
+                    "export.pes: `hoop` must be [width, height] in mm".to_string(),
+                ));
+            };
+            settings.hoop = stencilcraft_embroidery::Hoop {
+                width_mm,
+                height_mm,
+            };
+        }
+    }
+    match params.get("lock_stitches") {
+        None | Some(serde_json::Value::Null) => {}
+        Some(value) => {
+            settings.lock_stitches = value.as_bool().ok_or_else(|| {
+                ProtocolError::Bad("export.pes: `lock_stitches` must be true or false".to_string())
+            })?;
+        }
+    }
+    match params.get("travel") {
+        None | Some(serde_json::Value::Null) => {}
+        Some(value) => {
+            settings.travel = match value.as_str() {
+                Some("trim") => stencilcraft_embroidery::Travel::Trim,
+                Some("jump") => stencilcraft_embroidery::Travel::Jump,
+                _ => {
+                    return Err(ProtocolError::Bad(
+                        "export.pes: `travel` is neither trim nor jump".to_string(),
+                    ));
+                }
+            };
+        }
+    }
+    settings.label = match params.get("label").and_then(serde_json::Value::as_str) {
+        Some(label) => label.to_string(),
+        // The machine lists the design under this name: the file stem.
+        None => std::path::Path::new(path)
+            .file_stem()
+            .and_then(std::ffi::OsStr::to_str)
+            .unwrap_or_default()
+            .to_string(),
+    };
+    Ok(settings)
+}
+
+/// What `export.pes` wrote and what it left out, so a client never has to guess.
+fn embroidery_report(path: &str, report: &stencilcraft_embroidery::Report) -> serde_json::Value {
+    let blocks: Vec<serde_json::Value> = report
+        .blocks
+        .iter()
+        .map(|block| {
+            serde_json::json!({
+                "operation": block.operation,
+                "colour": block.colour,
+                "palette_index": block.palette_index,
+                "stitches": block.stitches,
+                "filled_shapes": block.filled_shapes,
+                "fill": block.fill.map(stencilcraft_embroidery::FillStitch::name),
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "path": path,
+        "stitches": report.stitches,
+        "width_mm": report.width_mm,
+        "height_mm": report.height_mm,
+        "hoop": [report.hoop.width_mm, report.hoop.height_mm],
+        "satin_contours": report.satin_contours,
+        "running_contours": report.running_contours,
+        "filled_shapes": report.filled_shapes,
+        "blocks": blocks,
+        "warnings": report.warnings,
+    })
 }
 
 /// The machine registry as JSON (`machines.list`): every `Capabilities` row
@@ -2400,6 +2621,154 @@ mod tests {
                 assert_eq!(result, svg, "{reply}");
             }
         }
+    }
+
+    #[test]
+    fn pes_export_reports_what_it_wrote_and_refuses_what_does_not_fit() {
+        let src = write_tmp("stitch.stencilcraft", &doc_json());
+        let dir = std::env::temp_dir().join("stencilcraft-mcp-tests");
+        let out = json_safe_path(&dir.join("stitch.pes"));
+        let refused = json_safe_path(&dir.join("refused.pes"));
+        let mut session = Session::default();
+        session
+            .handle_line(&format!(
+                r#"{{"id":1,"method":"doc.open","params":{{"path":"{src}"}}}}"#
+            ))
+            .unwrap();
+        let r: serde_json::Value = serde_json::from_str(
+            &session
+                .handle_line(&format!(
+                    r#"{{"id":2,"method":"export.pes","params":{{"path":"{out}"}}}}"#
+                ))
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(r["ok"], true, "{r}");
+        let result = &r["result"];
+        assert!(result["stitches"].as_u64().unwrap() > 0, "{r}");
+        assert_eq!(result["blocks"].as_array().unwrap().len(), 1, "{r}");
+        // The file never carries thread colours, and the result says so.
+        assert!(!result["warnings"].as_array().unwrap().is_empty(), "{r}");
+        assert!(std::fs::read(&out).unwrap().starts_with(b"#PES"));
+
+        // Shorter stitches make more of them.
+        let fine: serde_json::Value = serde_json::from_str(
+            &session
+                .handle_line(&format!(
+                    r#"{{"id":3,"method":"export.pes","params":{{"path":"{out}","stitch_length":1}}}}"#
+                ))
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(
+            fine["result"]["stitches"].as_u64().unwrap() > result["stitches"].as_u64().unwrap(),
+            "{fine}"
+        );
+
+        // A line width makes satin bands: wider than the outline, and many more stitches.
+        let satin: serde_json::Value = serde_json::from_str(
+            &session
+                .handle_line(&format!(
+                    r#"{{"id":5,"method":"export.pes","params":{{"path":"{out}","line_width":3}}}}"#
+                ))
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(satin["result"]["satin_contours"], 1, "{satin}");
+        assert_eq!(result["satin_contours"], 0, "{r}");
+        assert!(
+            satin["result"]["width_mm"].as_f64().unwrap() > result["width_mm"].as_f64().unwrap(),
+            "{satin}"
+        );
+
+        // A shape with a fill colour is filled; the fill stitch can be chosen or left out.
+        session
+            .handle_line(
+                r##"{"id":6,"method":"shapes.set-production","params":{"ids":[1],"fill_color":"#ff0000"}}"##,
+            )
+            .unwrap();
+        let mut export = |params: &str| -> serde_json::Value {
+            serde_json::from_str(
+                &session
+                    .handle_line(&format!(
+                        r#"{{"id":7,"method":"export.pes","params":{{"path":"{out}"{params}}}}}"#
+                    ))
+                    .unwrap()
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+        let tatami = export("");
+        assert_eq!(tatami["result"]["filled_shapes"], 1, "{tatami}");
+        assert_eq!(tatami["result"]["blocks"][0]["fill"], "tatami", "{tatami}");
+        let cross = export(r#","fill":"cross","fill_spacing":2.5"#);
+        assert_eq!(cross["result"]["blocks"][0]["fill"], "cross", "{cross}");
+        assert_ne!(cross["result"]["stitches"], tatami["result"]["stitches"]);
+        // Operations of one colour can be given a fill of their own.
+        let unmatched = export(r##","fills":[{"colour":"#00ff00","fill":"open"}]"##);
+        assert_eq!(
+            unmatched["result"]["blocks"][0]["fill"], "tatami",
+            "{unmatched}"
+        );
+        let none = export(r#","fill":"none""#);
+        assert_eq!(none["result"]["filled_shapes"], 0, "{none}");
+        let id = session.engine.doc.operations[0].id;
+        let coloured = session
+            .handle_line(&format!(
+                r##"{{"id":8,"method":"command.execute","params":{{"command":"operation.set-color","params":{{"id":{id},"color":"#00ff00"}}}}}}"##
+            ))
+            .unwrap()
+            .unwrap();
+        assert!(coloured.contains("\"ok\":true"), "{coloured}");
+        let open: serde_json::Value = serde_json::from_str(
+            &session
+                .handle_line(&format!(
+                    r##"{{"id":9,"method":"export.pes","params":{{"path":"{out}","fills":[{{"colour":"#00FF00","fill":"open","spacing":3}}]}}}}"##
+                ))
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(open["result"]["blocks"][0]["fill"], "open", "{open}");
+        assert!(
+            open["result"]["stitches"].as_u64().unwrap()
+                < tatami["result"]["stitches"].as_u64().unwrap(),
+            "{open}"
+        );
+        assert_eq!(none["result"]["stitches"], result["stitches"], "{none}");
+        assert_eq!(result["filled_shapes"], 0, "{r}");
+
+        for params in [
+            format!(r#"{{"path":"{refused}","fill":"zigzag"}}"#),
+            format!(r##"{{"path":"{refused}","fills":{{"colour":"#ff0000","fill":"open"}}}}"##),
+            format!(r##"{{"path":"{refused}","fills":[{{"colour":"#ff0000"}}]}}"##),
+            format!(r##"{{"path":"{refused}","fills":[{{"colour":"red","fill":"open"}}]}}"##),
+            format!(
+                r##"{{"path":"{refused}","fills":[{{"colour":"#ff0000","fill":"open","spacing":"wide"}}]}}"##
+            ),
+            format!(r#"{{"path":"{refused}","fill":3}}"#),
+            format!(r#"{{"path":"{refused}","fill_spacing":0.01}}"#),
+            format!(r#"{{"path":"{refused}","fill_angle":"steep"}}"#),
+            format!(r#"{{"path":"{refused}","satin_spacing":0}}"#),
+            format!(r#"{{"path":"{refused}","line_width":-1}}"#),
+            format!(r#"{{"path":"{refused}","hoop":[20,20]}}"#),
+            format!(r#"{{"path":"{refused}","hoop":[100]}}"#),
+            format!(r#"{{"path":"{refused}","hoop":[100,"50",80]}}"#),
+            format!(r#"{{"path":"{refused}","stitch_length":0}}"#),
+            format!(r#"{{"path":"{refused}","travel":"fly"}}"#),
+        ] {
+            let r = session
+                .handle_line(&format!(
+                    r#"{{"id":4,"method":"export.pes","params":{params}}}"#
+                ))
+                .unwrap()
+                .unwrap();
+            assert!(r.contains("\"ok\":false"), "{params} -> {r}");
+        }
+        assert!(!dir.join("refused.pes").exists());
     }
 
     #[test]

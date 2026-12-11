@@ -29,7 +29,7 @@ to the process. The control socket listens on `127.0.0.1` only, but it has no au
 on a trusted machine and review what connected clients do.
 
 The MCP tool names are `doc_open`, `doc_save`, `doc_summary`, `kerf_apply`, `export_svg`,
-`export_dxf`, `export_gcode`, `export_pdf`, `export_image`, `import_file`, `tile_run`,
+`export_dxf`, `export_gcode`, `export_pes`, `export_pdf`, `export_image`, `import_file`, `tile_run`,
 `tile_preview`, `command_execute`, the machine tools `machines_list`, `machine_capabilities`
 and `machine_dry_run` (see [Cutting machines](#cutting-machines)), the replicate/offset tools
 `shapes_replicate_side`, `shapes_replicate_array`, `shapes_replicate_fill`,
@@ -50,7 +50,25 @@ arguments correspond to the legacy method parameters below. `tile_run` takes an 
 the cut profile: `feed` (mm/min), `power` and `engrave_power` (0–1000), `passes` (1–10),
 `ramp` (power climbs to the last pass) and `mode` (`dynamic` for `M4`, `constant` for
 `M3`). Unset knobs keep the documented defaults; out-of-range values come back as a normal
-tool error naming the knob. For example, `command_execute` accepts
+tool error naming the knob. `export_pes` writes a Brother PES embroidery file: every
+shape of every visible operation, one colour block per operation in document order. A shape
+that has a fill is filled first: `fill` names the standard stitch (`tatami`, the default,
+`split-satin`, `cross`, `open`, or `none` to leave fills out), `fill_spacing` the distance
+between rows in mm (0.2–10, default 0.4, open 2; for `cross` the size of one cross, 1–8,
+default 2) and `fill_angle` the angle of the rows in degrees. `fills` gives operations of
+one colour a fill of their own: a list of `{colour, fill, spacing?, angle?}`, with `colour`
+the operation's colour (`#rrggbb`, set with `operation.set-color` through
+`command.execute`). Then every contour is sewn along its outline. A
+shape whose line is 1 mm or wider (`shapes.set-stroke-width`) is sewn as a satin band of that
+width, up to 10 mm; any other as running stitch. It takes `stitch_length` (mm, 0.5–12,
+default 2.5), `line_width` (mm, the line width of shapes that carry none), `satin_spacing`
+(mm along the line between satin stitches, 0.2–5, default 0.4), `hoop` (`[width,
+height]` in mm, default `[100, 100]`; a design that does not fit is refused and no file is
+written), `lock_stitches` (default true), `travel` (`trim` or `jump` between contours) and
+`label` (the design name, default the file name). Underlay and thread colours are not
+written:
+the result lists the colour `blocks` in sewing order and says what was left out in
+`warnings` (see [`formats/pes.md`](formats/pes.md)). For example, `command_execute` accepts
 `{"command":"shape.add-rect","params":{"x":0,"y":0,"width":5,"height":5}}`;
 see `crates/engine/src/lib.rs` for the complete serde-tagged command set. Undo and redo
 accept `{"command":"edit.undo"}` and `{"command":"edit.redo"}`.
@@ -295,6 +313,7 @@ produces a response with `id: null`. No request may abort the session on a bad p
 | `export.svg` | `{path, artwork?}` | `{path}`. Set `artwork: true` for a page-sized artwork SVG with visual stroke widths and unassigned paths; hidden shapes, hidden contours and guide-only shapes are left out. The default exports production geometry. |
 | `export.dxf` | `{path}` | `{path}` |
 | `export.gcode` | `{path, feed?, power?, engrave_power?, passes?, ramp?, mode?}` | `{path}` |
+| `export.pes` | `{path, stitch_length?, line_width?, satin_spacing?, fill?: "tatami"\|"split-satin"\|"cross"\|"open"\|"none", fill_spacing?, fill_angle?, fills?: [{colour, fill, spacing?, angle?}], hoop?: [w, h], lock_stitches?, travel?: "trim"\|"jump", label?}` | `{path, stitches, width_mm, height_mm, hoop: [w, h], satin_contours, running_contours, filled_shapes, blocks: [{operation, colour, palette_index, stitches, filled_shapes, fill}], warnings: [..]}` |
 | `tile.run` | `{path, sheet_w, sheet_h, overlap, marks?}` | `{tiles: n}` |
 | `tile.preview` | `{path, sheet_w, sheet_h, overlap, columns?, scale?, marks?}` | `{path, tiles: n}` |
 | `machines.list` | `{}` | array of machines: `{id, name, vendor, protocol, stock_surface, preparation_mat_group, make_export, make_connections, support, usb, firmware, cut_width_mm, cut_length_mm, media_width_mm, mats, tool_holders, tools, max_force_gf, force{min,max,unit}, speed{min,max,unit}, roll_feed, bluetooth, regmarks, quad_regmarks, overcut, multi_pass, notes}` (`null` = undocumented or unset) |

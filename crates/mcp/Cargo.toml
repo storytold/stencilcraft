@@ -13,6 +13,7 @@ craft-mcp = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 stencilcraft-doc = { workspace = true }
+stencilcraft-embroidery = { workspace = true }
 stencilcraft-engine = { workspace = true }
 stencilcraft-gcode = { workspace = true }
 stencilcraft-dxf = { workspace = true }

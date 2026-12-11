@@ -175,8 +175,9 @@ There are no published releases yet. Until then, [build from source](#quick-star
 The release pipeline is in place: a push to the `release` branch builds signed installers
 for Windows (x64, arm64, x86 `.msi` and portable `.zip`), macOS (universal `.dmg`, signed
 and notarized), Linux (AppImage, Flatpak, `.deb`, `.rpm`, Arch package and tarball for
-x86_64, aarch64 and riscv64) and FreeBSD 15.1 or newer, and drafts the GitHub Release. Once one is
-published, the [GitHub Releases page](https://github.com/storytold/stencilcraft/releases)
+x86_64, aarch64 and riscv64) and FreeBSD 15.1 or newer, and drafts the GitHub Release.
+Linux RISC-V packages support document editing and artwork export only; direct device connections
+are unavailable. Once a release is published, the [GitHub Releases page](https://github.com/storytold/stencilcraft/releases)
 will list every file with a `SHA256SUMS.txt`. The web build follows (M5).
 
 ## Star history

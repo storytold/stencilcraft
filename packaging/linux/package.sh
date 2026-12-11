@@ -54,11 +54,16 @@ fi
 echo "==> StencilCraft $VERSION for Linux $ARCH ($FORMATS, channel=${STENCILCRAFT_BUILD_CHANNEL:-stable})"
 
 if [ "$SKIP_BUILD" = 0 ]; then
-  if [ -n "${CROSS_TARGET:-}" ]; then
-    (cd "$ROOT" && CARGO_NET_GIT_FETCH_WITH_CLI=true cargo build --release -p stencilcraft -p stencilcraft-cli --target "$CROSS_TARGET")
-  else
-    (cd "$ROOT" && CARGO_NET_GIT_FETCH_WITH_CLI=true cargo build --release -p stencilcraft -p stencilcraft-cli)
+  build_args=(--release -p stencilcraft -p stencilcraft-cli)
+  if [[ "$ARCH" == riscv64 ]]; then
+    # RISC-V packages support document editing and artwork export only.
+    # Avoid the optional native transport dependencies on this target.
+    build_args+=(--no-default-features)
   fi
+  if [[ -n "${CROSS_TARGET:-}" ]]; then
+    build_args+=(--target "$CROSS_TARGET")
+  fi
+  (cd "$ROOT" && CARGO_NET_GIT_FETCH_WITH_CLI=true cargo build "${build_args[@]}")
 fi
 BIN="$CARGO_TARGET_DIR/${CROSS_TARGET:+$CROSS_TARGET/}release"
 WORK="$CARGO_TARGET_DIR/linux-package"

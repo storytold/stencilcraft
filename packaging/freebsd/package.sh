@@ -73,7 +73,8 @@ done
 tar -C "$WORK" -czf "$DIST/$BASENAME.tar.gz" "$BASENAME"
 echo "wrote $DIST/$BASENAME.tar.gz"
 
-if [[ "$ARCH" == "$HOST_ARCH" ]]; then
+# A target binary can only be smoke-tested on a matching FreeBSD host.
+if [[ "$(uname -s)" == FreeBSD && "$ARCH" == "$HOST_ARCH" ]]; then
   "$STAGE/bin/stencilcraft-cli" --version
 fi
 echo "==> done"

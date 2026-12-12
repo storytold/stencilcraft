@@ -76,9 +76,8 @@ Rules:
 - Assert both sides when it matters: the UI (`... is on screen`,
   `the geometry panel shows ...`) and the document (`the last operation has
   members 1, 2, 3`).
-- Tag scenarios with the requirement ids from
-  [`rustfactor/.planning/REQUIREMENTS.md`](../../../../../rustfactor/.planning/REQUIREMENTS.md)
-  (`@GEO-04`, `@UI-05`, …).
+- Tag scenarios with the requirement ids from the sibling `rustfactor` project's
+  requirements file (`@GEO-04`, `@UI-05`, …).
 - If the UI is missing, write the scenario anyway and tag it `@gap`.
 
 ## Step vocabulary
@@ -135,3 +134,11 @@ The legacy document-level "Layers" and "Objects" sections of the inspector are g
 Geometry lists the shapes and groups, and Operations owns what is made. The inspector
 keeps only the selection's own properties (transform, pathfinder, align, group, cut
 settings).
+
+## Weston scenarios
+
+`specs/weston/*.feature` hold the scenarios that need the real window (a pointer on the canvas, the
+selection box, drags between panels). They are tagged `@weston`, run by `cargo xtask e2e` on a headless
+Weston, and speak the vocabulary of `apps/stencilcraft-e2e/src/steps.rs`. The first step names the
+document: `Given the app shows "<path from the repository root>"`. The panel-level scenarios above stay on
+`egui_kittest`. See [ADR 0004](../../../docs/adr/0004-weston-end-to-end-gate.md).

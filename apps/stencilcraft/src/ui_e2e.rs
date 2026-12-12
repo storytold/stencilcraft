@@ -12,6 +12,30 @@ use stencilcraft_ui_egui::layers::UNASSIGNED_GROUP;
 
 pub(crate) type App = Harness<'static, StencilApp>;
 
+/// Steps any settle may spend. `Harness::run` counts frames, not seconds — it steps as
+/// fast as the CPU runs them — so a step budget alone is never a wait. [`settle`] spends
+/// the first budget without sleeping, then the same budget again in real time at 50 ms a
+/// step: 10 s of wall clock for a background job on a slow machine, and still a guard
+/// against a job that never lands.
+pub(crate) const MAX_SETTLE_STEPS: u64 = 200;
+
+/// Settle the app after an interaction.
+///
+/// A deterministic settle (a click, a menu, a dialog) finishes inside the first budget
+/// and costs no sleeping. When it does not, a background job is still asking for
+/// repaints — a preview or an image load — and frames give it no time: `Harness::run`
+/// sleeps only for pending images. `try_run_realtime` sleeps `step_dt` after every
+/// unsettled frame, so the second budget is wall-clock time. `run` comes last only to
+/// fail with the crate's own repaint causes.
+pub(crate) fn settle<State>(h: &mut Harness<'_, State>) {
+    if h.run_ok().is_some() {
+        return;
+    }
+    if h.try_run_realtime().is_err() {
+        h.run();
+    }
+}
+
 /// Boot the app with the layers panel (geometry + operations) mounted as the
 /// only surface. Tall enough that both lists are inside the viewport.
 /// A selection of exactly one key, as a click leaves it.
@@ -24,7 +48,7 @@ pub(crate) fn boot() -> App {
     let mut h = Harness::builder()
         .with_size([680.0, 800.0])
         .with_step_dt(0.05)
-        .with_max_steps(40)
+        .with_max_steps(MAX_SETTLE_STEPS)
         .with_context_setup(|ctx| {
             crate::framework::install_headless(ctx).expect("install runtime");
         })
@@ -44,7 +68,7 @@ pub(crate) fn boot() -> App {
             },
             app,
         );
-    h.run();
+    settle(&mut h);
     h
 }
 
@@ -54,7 +78,7 @@ pub(crate) fn boot_inspector() -> App {
     let mut h = Harness::builder()
         .with_size([680.0, 800.0])
         .with_step_dt(0.05)
-        .with_max_steps(40)
+        .with_max_steps(MAX_SETTLE_STEPS)
         .with_context_setup(|ctx| {
             crate::framework::install_headless(ctx).expect("install runtime");
         })
@@ -64,7 +88,7 @@ pub(crate) fn boot_inspector() -> App {
             },
             app,
         );
-    h.run();
+    settle(&mut h);
     h
 }
 
@@ -75,7 +99,7 @@ pub(crate) fn boot_workspace() -> App {
     let mut h = Harness::builder()
         .with_size([980.0, 800.0])
         .with_step_dt(0.05)
-        .with_max_steps(40)
+        .with_max_steps(MAX_SETTLE_STEPS)
         .with_context_setup(|ctx| {
             crate::framework::install_headless(ctx).expect("install runtime");
         })
@@ -95,7 +119,7 @@ pub(crate) fn boot_workspace() -> App {
             },
             app,
         );
-    h.run();
+    settle(&mut h);
     h
 }
 
@@ -105,7 +129,7 @@ pub(crate) fn boot_profiles() -> App {
     let mut h = Harness::builder()
         .with_size([680.0, 800.0])
         .with_step_dt(0.05)
-        .with_max_steps(40)
+        .with_max_steps(MAX_SETTLE_STEPS)
         .with_context_setup(|ctx| {
             crate::framework::install_headless(ctx).expect("install runtime");
         })
@@ -116,7 +140,7 @@ pub(crate) fn boot_profiles() -> App {
             },
             app,
         );
-    h.run();
+    settle(&mut h);
     h
 }
 
@@ -127,7 +151,7 @@ pub(crate) fn boot_ops_profiles() -> App {
     let mut h = Harness::builder()
         .with_size([680.0, 900.0])
         .with_step_dt(0.05)
-        .with_max_steps(40)
+        .with_max_steps(MAX_SETTLE_STEPS)
         .with_context_setup(|ctx| {
             crate::framework::install_headless(ctx).expect("install runtime");
         })
@@ -145,7 +169,7 @@ pub(crate) fn boot_ops_profiles() -> App {
             },
             app,
         );
-    h.run();
+    settle(&mut h);
     h
 }
 
@@ -155,7 +179,7 @@ pub(crate) fn boot_menu() -> App {
     let mut h = Harness::builder()
         .with_size([980.0, 700.0])
         .with_step_dt(0.05)
-        .with_max_steps(40)
+        .with_max_steps(MAX_SETTLE_STEPS)
         .with_context_setup(|ctx| {
             crate::framework::install_headless(ctx).expect("install runtime");
         })
@@ -165,14 +189,95 @@ pub(crate) fn boot_menu() -> App {
             },
             app,
         );
-    h.run();
+    settle(&mut h);
     h
+}
+
+/// Boot the real menu, Operations panel and G-code preview over the fixture at
+/// `examples/<name>`: the export and dry-run UAT items drive this surface.
+pub(crate) fn boot_path(name: &str) -> App {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples")
+        .join(name);
+    let mut app = StencilApp::new(None);
+    app.open_document(&path.to_string_lossy());
+    let mut h = Harness::builder()
+        .with_size([1100.0, 1000.0])
+        .with_step_dt(0.05)
+        .with_max_steps(MAX_SETTLE_STEPS)
+        .with_context_setup(|ctx| {
+            crate::framework::install_headless(ctx).expect("install runtime");
+        })
+        .build_ui_state(
+            |ui, app: &mut StencilApp| {
+                app.top_panel(ui);
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), 320.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| app.operations_panel(ui),
+                    );
+                    app.gcode_preview_panel(ui);
+                });
+                app.operation_overlays(ui);
+            },
+            app,
+        );
+    settle(&mut h);
+    h
+}
+
+/// Boot the real menu, Geometry and Operations over an empty document: the
+/// surface a person meets after File ▸ New…, before they import anything.
+pub(crate) fn boot_fresh() -> App {
+    let app = StencilApp::new(None);
+    let mut h = Harness::builder()
+        .with_size([1100.0, 1000.0])
+        .with_step_dt(0.05)
+        .with_max_steps(MAX_SETTLE_STEPS)
+        .with_context_setup(|ctx| {
+            crate::framework::install_headless(ctx).expect("install runtime");
+        })
+        .build_ui_state(
+            |ui, app: &mut StencilApp| {
+                app.top_panel(ui);
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), 360.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| app.geometry_panel(ui),
+                    );
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), 320.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| app.operations_panel(ui),
+                    );
+                    app.gcode_preview_panel(ui);
+                });
+                app.operation_overlays(ui);
+                app.new_document_dialog(ui);
+            },
+            app,
+        );
+    settle(&mut h);
+    h
+}
+
+/// Pick `option` from the `Select` named `label`: click the closed face, then the row.
+pub(crate) fn choose_option(h: &mut App, label: &str, option: &str) {
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, label)
+        .click();
+    settle(h);
+    h.get_by_role_and_label(egui::accesskit::Role::ListBoxOption, option)
+        .click();
+    settle(h);
+    settle(h);
 }
 
 pub(crate) fn click(h: &mut App, label: &str) {
     h.get_by_label(label).click();
-    h.run();
-    h.run();
+    settle(h);
+    settle(h);
 }
 
 /// Menu entries expose both the host `MenuItem` node and its inner button;
@@ -180,7 +285,7 @@ pub(crate) fn click(h: &mut App, label: &str) {
 pub(crate) fn click_menu(h: &mut App, label: &str) {
     h.get_by_role_and_label(egui::accesskit::Role::MenuItem, label)
         .click();
-    h.run();
+    settle(h);
 }
 
 /// A raw pointer click at `pos` — list rows and toggle cells only sense real
@@ -193,14 +298,14 @@ pub(crate) fn raw_click(h: &mut App, pos: egui::Pos2) {
         pressed: true,
         modifiers: egui::Modifiers::NONE,
     });
-    h.run();
+    settle(h);
     h.event(egui::Event::PointerButton {
         pos,
         button: egui::PointerButton::Primary,
         pressed: false,
         modifiers: egui::Modifiers::NONE,
     });
-    h.run();
+    settle(h);
 }
 
 /// A right click on the first row containing `needle`: opens the row's context menu.
@@ -218,7 +323,7 @@ pub(crate) fn raw_context_click_row_containing(h: &mut App, needle: &str) {
             pressed,
             modifiers: egui::Modifiers::NONE,
         });
-        h.run();
+        settle(h);
     }
 }
 
@@ -260,7 +365,7 @@ pub(crate) fn raw_double_click_label_containing(h: &mut App, needle: &str) {
                 modifiers: egui::Modifiers::NONE,
             });
         }
-        h.run();
+        settle(h);
     }
 }
 
@@ -281,7 +386,7 @@ pub(crate) fn raw_double_click_row_containing(h: &mut App, needle: &str) {
                 modifiers: egui::Modifiers::NONE,
             });
         }
-        h.run();
+        settle(h);
     }
 }
 
@@ -325,15 +430,15 @@ pub(crate) fn drag_row_containing_with(
     h.event(egui::Event::ModifiersChanged(modifiers));
     h.event(egui::Event::PointerMoved(start));
     h.event(button(start, true));
-    h.run();
+    settle(h);
     h.event(egui::Event::PointerMoved(start + (end - start) * 0.5));
-    h.run();
+    settle(h);
     h.event(egui::Event::PointerMoved(end));
-    h.run();
+    settle(h);
     h.event(button(end, false));
-    h.run();
+    settle(h);
     h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
-    h.run();
+    settle(h);
 }
 
 /// `query_by_label` panics on multiple matches, so presence checks go through
@@ -615,7 +720,7 @@ fn nested_fixture_shows_groups_in_the_geometry_panel() {
     let mut h = boot();
     add_nested_fixture(h.state_mut());
     expand_all(h.state_mut());
-    h.run();
+    settle(&mut h);
 
     assert!(
         has_row_containing(&h, "outer"),
@@ -642,7 +747,7 @@ fn clicking_a_shape_row_deep_selects_it_on_the_canvas() {
     let mut h = boot();
     add_nested_fixture(h.state_mut());
     expand_all(h.state_mut());
-    h.run();
+    settle(&mut h);
 
     raw_click_label(&mut h, "#2");
     assert_eq!(
@@ -668,7 +773,7 @@ fn bulk_over_threshold_asks_first_and_continues() {
     add_nested_fixture(h.state_mut());
     h.state_mut().prefs.bulk_confirm_threshold = 2;
     h.state_mut().select_exact([1, 2, 3]);
-    h.run();
+    settle(&mut h);
     let before = h.state().engine.doc.operations.len();
 
     click(&mut h, "More new operation actions");
@@ -703,7 +808,7 @@ fn bulk_under_threshold_creates_without_asking() {
     let mut h = boot();
     add_nested_fixture(h.state_mut());
     h.state_mut().select_exact([1, 2]);
-    h.run();
+    settle(&mut h);
     let before = h.state().engine.doc.operations.len();
 
     click(&mut h, "New operation from all selected");
@@ -723,7 +828,7 @@ fn double_clicking_a_member_row_highlights_the_shape() {
     add_nested_fixture(h.state_mut());
     let op_id = h.state().engine.doc.operations[0].id;
     h.state_mut().open_ops.insert(op_id);
-    h.run();
+    settle(&mut h);
     let pos = h
         .query_all_by_label_contains("#2 ·")
         .next()
@@ -740,7 +845,7 @@ fn double_clicking_a_member_row_highlights_the_shape() {
                 modifiers: egui::Modifiers::NONE,
             });
         }
-        h.run();
+        settle(&mut h);
     }
 
     assert!(
@@ -762,7 +867,7 @@ fn group_and_ungroup_dispatch_engine_commands() {
     let mut h = boot();
     add_nested_fixture(h.state_mut());
     h.state_mut().geo_selection = ui_e2e::one_selection(GeoKey::Group(2));
-    h.run();
+    settle(&mut h);
 
     click(&mut h, "Ungroup selected");
 
@@ -780,7 +885,7 @@ fn tag_overflow_removes_membership() {
     add_nested_fixture(h.state_mut());
     expand_all(h.state_mut());
     h.state_mut().set_selection([1, 2, 3]);
-    h.run();
+    settle(&mut h);
     // Create a second operation from the plus button, not a geometry hammer.
     click(&mut h, "New operation from all selected");
     let op = h.state().engine.doc.operations.last().expect("op").clone();
@@ -796,4 +901,451 @@ fn tag_overflow_removes_membership() {
         vec![2, 3],
         "membership removed via the overflow menu"
     );
+}
+
+fn boot_starter() -> egui_kittest::Harness<'static, StencilApp> {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/starter.stencilcraft"
+    );
+    let mut h = Harness::builder()
+        .with_size([1400.0, 900.0])
+        .with_step_dt(0.05)
+        .with_context_setup(|ctx| {
+            crate::framework::install_headless(ctx).expect("install runtime");
+        })
+        .build_eframe(|_cc| StencilApp::new(Some(path)));
+    h.run_steps(8);
+    h
+}
+
+#[test]
+fn real_dock_gcode_preview_shows_legend_rows_and_overlay_paths() {
+    let mut h = boot_starter();
+    h.state_mut()
+        .show_panel(crate::WorkspacePanel::GcodePreview);
+    h.run_steps(12);
+    h.state_mut().gcode_preview_cache.settle();
+    h.run_steps(2);
+    assert!(
+        h.query_all_by_label_contains("G-code Preview").count() >= 1,
+        "preview panel mounted"
+    );
+    assert!(
+        h.query_all_by_label_contains("Laser (Line)").count() >= 1,
+        "legend row for the cut operation"
+    );
+    let doc = h.state().engine.doc.clone();
+    let ctx = h.ctx.clone();
+    let (overlay, _rasters) = h.state_mut().gcode_preview_overlay(&doc, &ctx);
+    assert!(!overlay.is_empty(), "overlay builder yields paths");
+    assert!(
+        overlay.iter().any(|path| path.points.len() >= 2),
+        "overlay paths have drawable points"
+    );
+    let painted = h
+        .output()
+        .shapes
+        .iter()
+        .filter(|clipped| matches!(clipped.shape, egui::Shape::Path(_)))
+        .count();
+    assert!(painted > 0, "the canvas paints path shapes");
+    let scrim = h
+        .output()
+        .shapes
+        .iter()
+        .any(|clipped| match &clipped.shape {
+            egui::Shape::Rect(rect) => {
+                rect.fill.a() > 0 && rect.fill.a() < 255 && rect.rect.width() > 800.0
+            }
+            _ => false,
+        });
+    assert!(scrim, "an open preview dims the document with a scrim");
+
+    let action = craft_behavior::dock::Action::close(crate::WorkspacePanel::GcodePreview);
+    let _ = std::sync::Arc::make_mut(&mut h.state_mut().workspace).apply(
+        action,
+        false,
+        crate::panel_permissions,
+    );
+    h.run_steps(12);
+    let scrim_after = h
+        .output()
+        .shapes
+        .iter()
+        .any(|clipped| match &clipped.shape {
+            egui::Shape::Rect(rect) => {
+                rect.fill.a() > 0 && rect.fill.a() < 255 && rect.rect.width() > 800.0
+            }
+            _ => false,
+        });
+    assert!(!scrim_after, "closing the preview removes the dim scrim");
+}
+
+#[test]
+fn a_just_imported_image_row_drags_onto_its_operation() {
+    use crate::pickers::{Pick, Picker};
+
+    let asset = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/phase6/assets/cat-photo.png");
+    let mut h = boot_app();
+    h.state_mut().picker = Picker::scripted([Pick::Path(asset)]);
+    click(&mut h, "File");
+    click_menu(&mut h, "Import");
+    click_menu(&mut h, "Image…");
+    let image = h
+        .state()
+        .engine
+        .doc
+        .images
+        .first()
+        .map(|image| image.id)
+        .expect("the import places the photo");
+    let row = h.state().engine.doc.images[0].name.clone();
+    h.state_mut().sync_geometry_with_selection();
+    assert!(has_row_containing(&h, &row), "the photo has a geometry row");
+
+    click(&mut h, "New operation from all selected");
+    h.run_steps(8);
+    let op = h
+        .state()
+        .engine
+        .doc
+        .operations
+        .first()
+        .map(|operation| operation.id)
+        .expect("the operation exists");
+    h.state_mut()
+        .run_command(stencilcraft_engine::Command::Document(
+            stencilcraft_engine::document::DocumentCommand::OperationRename {
+                id: op,
+                name: "Raster Photo".to_string(),
+            },
+        ));
+    h.state_mut()
+        .run_command(stencilcraft_engine::Command::Document(
+            stencilcraft_engine::document::DocumentCommand::OperationRemoveMembers {
+                id: op,
+                ids: vec![image],
+            },
+        ));
+    h.run_steps(8);
+
+    // No click on the row first: the person drags straight from the imported photo's row,
+    // which is not in the app's selection after the operation took the image.
+    drag_row_containing(&mut h, &row, "Raster Photo");
+    h.run_steps(8);
+
+    assert_eq!(
+        h.state()
+            .engine
+            .doc
+            .operations
+            .iter()
+            .find(|operation| operation.id == op)
+            .map(|operation| operation.members.clone()),
+        Some(vec![image]),
+        "the image row drags onto the operation it was imported for"
+    );
+}
+
+/// A placed image is an operation member like a shape, so its Geometry row carries the same
+/// operation tag, and the tag's menu removes it again.
+#[test]
+fn an_image_row_carries_its_operation_tag_like_a_shape_row() {
+    use crate::pickers::{Pick, Picker};
+
+    let asset = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/phase6/assets/cat-photo.png");
+    let mut h = boot_app();
+    h.state_mut().picker = Picker::scripted([Pick::Path(asset)]);
+    click(&mut h, "File");
+    click_menu(&mut h, "Import");
+    click_menu(&mut h, "Image…");
+    let image = h.state().engine.doc.images[0].id;
+    h.state_mut().sync_geometry_with_selection();
+    click(&mut h, "New operation from all selected");
+    h.run_steps(8);
+    let op = h
+        .state()
+        .engine
+        .doc
+        .operations
+        .first()
+        .expect("operation")
+        .clone();
+    assert!(op.members.contains(&image), "the operation holds the image");
+
+    let row = h.state().engine.doc.images[0].name.clone();
+    click(&mut h, &format!("{} operation on {row}", op.name));
+    click_menu(&mut h, &format!("Remove #{image} from {}", op.name));
+
+    assert!(
+        !h.state().engine.doc.operations[0].members.contains(&image),
+        "the image row's tag menu removes the image from the operation"
+    );
+}
+
+/// The same drop on the real docked Geometry and Operations panels a person uses.
+#[test]
+fn real_dock_an_image_row_drags_onto_an_operation() {
+    let mut h = boot_app();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/phase6/raster-photo.stencilcraft");
+    h.state_mut().open_document(&path.to_string_lossy());
+    h.state_mut()
+        .open_geo_groups
+        .insert(stencilcraft_ui_egui::layers::UNASSIGNED_GROUP);
+    h.run_steps(10);
+
+    let image = h.state().engine.doc.images[0].id;
+    let op = h.state().engine.doc.operations[0].id;
+    h.state_mut()
+        .run_command(stencilcraft_engine::Command::Document(
+            stencilcraft_engine::document::DocumentCommand::OperationRename {
+                id: op,
+                name: "Raster Photo".to_string(),
+            },
+        ));
+    h.state_mut()
+        .run_command(stencilcraft_engine::Command::Document(
+            stencilcraft_engine::document::DocumentCommand::OperationRemoveMembers {
+                id: op,
+                ids: vec![image],
+            },
+        ));
+    h.run_steps(10);
+    assert!(
+        has_row_containing(&h, "cat-photo.png"),
+        "image row on screen"
+    );
+    assert!(
+        has_row_containing(&h, "Raster Photo"),
+        "operation row on screen"
+    );
+
+    // The dock repaints forever (its shell requests one every frame), so drive the drag
+    // with fixed steps instead of the settle-based helper.
+    let center = |h: &App, needle: &str| {
+        h.query_all_by_label_contains(needle)
+            .find(|n| is_row(n, |l| l.contains(needle)))
+            .map(|n| n.rect().center())
+            .unwrap_or_else(|| panic!("no row containing {needle:?}"))
+    };
+    let start = center(&h, "cat-photo.png");
+    let end = center(&h, "Raster Photo");
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    h.event(egui::Event::PointerMoved(start));
+    h.event(button(start, true));
+    h.run_steps(2);
+    h.event(egui::Event::PointerMoved(start + (end - start) * 0.5));
+    h.run_steps(2);
+    h.event(egui::Event::PointerMoved(end));
+    h.run_steps(2);
+    h.event(button(end, false));
+    h.run_steps(6);
+
+    assert_eq!(
+        h.state()
+            .engine
+            .doc
+            .operations
+            .iter()
+            .find(|operation| operation.id == op)
+            .map(|operation| operation.members.clone()),
+        Some(vec![image]),
+        "the docked panels take the image drop"
+    );
+}
+
+/// The human gesture: click the photo's Geometry row (which selects the placed image), then
+/// drag that row onto the operation. The row must be draggable *after* it is selected, not
+/// only on a press that starts from an unselected row.
+#[test]
+fn dragging_a_selected_image_row_onto_an_operation_adds_it() {
+    let mut h = boot();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/phase6/raster-photo.stencilcraft");
+    h.state_mut().open_document(&path.to_string_lossy());
+    h.state_mut()
+        .open_geo_groups
+        .insert(stencilcraft_ui_egui::layers::UNASSIGNED_GROUP);
+    h.run_steps(10);
+
+    let image = h
+        .state()
+        .engine
+        .doc
+        .images
+        .first()
+        .map(|image| image.id)
+        .expect("the fixture holds a placed image");
+    let op = h
+        .state()
+        .engine
+        .doc
+        .operations
+        .first()
+        .map(|operation| operation.id)
+        .expect("the fixture holds an operation");
+    h.state_mut()
+        .run_command(stencilcraft_engine::Command::Document(
+            stencilcraft_engine::document::DocumentCommand::OperationRemoveMembers {
+                id: op,
+                ids: vec![image],
+            },
+        ));
+    h.run_steps(10);
+    assert!(
+        has_row_containing(&h, "cat-photo.png"),
+        "the image row is on screen"
+    );
+
+    raw_click_row_containing(&mut h, "cat-photo.png");
+    h.run_steps(10);
+    assert_eq!(
+        h.state().selected_image,
+        Some(image),
+        "clicking the image row selects the placed image"
+    );
+
+    drag_row_containing(&mut h, "cat-photo.png", "cat photo");
+    h.run_steps(10);
+
+    assert_eq!(
+        h.state()
+            .engine
+            .doc
+            .operations
+            .iter()
+            .find(|operation| operation.id == op)
+            .map(|operation| operation.members.clone()),
+        Some(vec![image]),
+        "the selected image row drags onto the operation like a shape row"
+    );
+}
+
+#[test]
+#[ignore = "writes PNGs; run explicitly to inspect the UI"]
+fn capture_e2e_screens() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/e2e-screens");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, mut harness) in [
+        ("shell", boot_app()),
+        ("workspace", boot_workspace()),
+        ("profiles", boot_profiles()),
+    ] {
+        let image = harness.render().expect("offscreen render");
+        image
+            .save(dir.join(format!("{name}.png")))
+            .expect("write png");
+    }
+}
+
+#[test]
+#[ignore = "temporary probe"]
+fn tmp_real_journey_drag() {
+    use crate::pickers::{Pick, Picker};
+    let asset = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/phase6/assets/cat-photo.png");
+    let mut h = boot_fresh();
+    h.state_mut().picker = Picker::scripted([Pick::Path(asset)]);
+    click(&mut h, "File");
+    click_menu(&mut h, "Import");
+    click_menu(&mut h, "Image…");
+    let image = h.state().engine.doc.images[0].id;
+    let row = h.state().engine.doc.images[0].name.clone();
+    h.state_mut().sync_geometry_with_selection();
+    h.state_mut()
+        .run_command(stencilcraft_engine::Command::ShapeAddRect {
+            x: 10.0,
+            y: 10.0,
+            width: 20.0,
+            height: 20.0,
+        });
+    let target = h
+        .state()
+        .engine
+        .doc
+        .operations
+        .first()
+        .map(|o| o.id)
+        .expect("the rect makes a Cut operation");
+    h.state_mut()
+        .run_command(stencilcraft_engine::Command::Document(
+            stencilcraft_engine::document::DocumentCommand::OperationRename {
+                id: target,
+                name: "Target".to_string(),
+            },
+        ));
+    println!(
+        "ops after create: {:?}",
+        h.state()
+            .engine
+            .doc
+            .operations
+            .iter()
+            .map(|o| (o.name.clone(), o.members.clone()))
+            .collect::<Vec<_>>()
+    );
+    println!("status after create: {}", h.state().status);
+    h.state_mut().show_panel(crate::WorkspacePanel::Operations);
+    h.state_mut().show_panel(crate::WorkspacePanel::Geometry);
+    h.state_mut()
+        .open_geo_groups
+        .insert(stencilcraft_ui_egui::layers::UNASSIGNED_GROUP);
+    h.run_steps(10);
+    for label in ["Target", "Engrave", "cat-photo", "Operation", "Raster"] {
+        let all = h.query_all_by_label_contains(label).count();
+        println!(
+            "label {label:?}: nodes {all}, row {}",
+            has_row_containing(&h, label)
+        );
+    }
+    assert!(has_row_containing(&h, &row), "image row {row:?}");
+    assert!(has_row_containing(&h, "Target"), "target row");
+    drag_row_containing(&mut h, &row, "Target");
+    h.run_steps(10);
+    let ops: Vec<(String, Vec<u64>)> = h
+        .state()
+        .engine
+        .doc
+        .operations
+        .iter()
+        .map(|o| (o.name.clone(), o.members.clone()))
+        .collect();
+    println!("image {image}, ops: {ops:?}");
+    println!("status: {}", h.state().status);
+}
+
+/// A background job that outlives the frame budget must still be waited for. Frames run
+/// in milliseconds, so a bare `Harness::run` here panics at `MAX_SETTLE_STEPS` before the
+/// worker clears its flag; only the real-time tier finishes this.
+#[test]
+fn settle_waits_out_a_worker_that_outlives_the_frame_budget() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+    let busy = Arc::new(AtomicBool::new(true));
+    let worker_flag = Arc::clone(&busy);
+    let worker = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        worker_flag.store(false, Ordering::SeqCst);
+    });
+    let mut h = Harness::builder()
+        .with_step_dt(0.05)
+        .with_max_steps(MAX_SETTLE_STEPS)
+        .build_ui(move |ui| {
+            ui.label("preview");
+            if busy.load(Ordering::SeqCst) {
+                ui.ctx().request_repaint();
+            }
+        });
+    settle(&mut h);
+    assert!(worker.join().is_ok(), "the worker thread panicked");
 }

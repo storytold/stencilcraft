@@ -1810,3 +1810,33 @@ mod tests {
             && *action == A::CancelSend));
     }
 }
+
+#[cfg(target_arch = "wasm32")]
+pub fn build_web(app: &StencilApp) -> Vec<MenuItem<A>> {
+    fn prune(item: &mut MenuItem<A>) -> bool {
+        if let Some(children) = &mut item.children {
+            children.retain_mut(|entry| match entry {
+                MenuEntry::Item(child) => prune(child),
+                MenuEntry::Separator => true,
+            });
+            let mut separator = true;
+            children.retain(|entry| match entry {
+                MenuEntry::Item(_) => {
+                    separator = false;
+                    true
+                }
+                MenuEntry::Separator => !std::mem::replace(&mut separator, true),
+            });
+            if separator {
+                children.pop();
+            }
+            if children.is_empty() {
+                return false;
+            }
+        }
+        item.command.is_none_or(crate::web::action_available)
+    }
+    let mut menus = build(app);
+    menus.retain_mut(prune);
+    menus
+}

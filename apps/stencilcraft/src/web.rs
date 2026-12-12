@@ -1,0 +1,353 @@
+//! Browser host for the same editor and document formats as desktop.
+use std::sync::mpsc::{Receiver, channel};
+use wasm_bindgen::{JsCast, JsValue, closure::Closure};
+use wasm_bindgen_futures::{JsFuture, spawn_local};
+
+use crate::{StencilApp, TopMenuAction as Action, WorkspacePanel, file_menu};
+
+/// Limit the browser allocation before reading the file into linear memory.
+const MAX_INPUT: usize = craft_file_import::MAX_INPUT_BYTES;
+
+#[derive(Clone, Copy)]
+pub(crate) enum Read {
+    Document,
+    Svg,
+    Image,
+}
+
+struct Upload {
+    kind: Read,
+    name: String,
+    bytes: Vec<u8>,
+    tab: u64,
+}
+
+#[derive(Default)]
+pub(crate) struct Files {
+    pending: Option<Receiver<Result<Option<Upload>, String>>>,
+    ctx: Option<eframe::egui::Context>,
+}
+
+pub(crate) fn action_available(action: Action) -> bool {
+    !matches!(
+        action,
+        Action::OpenRecent(_)
+            | Action::ToggleHome
+            | Action::ExportPrintCutSvg
+            | Action::ExportDxf
+            | Action::ExportGcode
+            | Action::ExportTiledSvg
+            | Action::ImportVector(_)
+            | Action::SaveSelectionAs
+            | Action::ShowSend
+            | Action::DryRun
+            | Action::Quit
+            | Action::Machine(_)
+            | Action::SetSendMode(_)
+            | Action::CancelSend
+            | Action::LoadOnMat(_)
+            | Action::Print
+            | Action::ShowPanel(WorkspacePanel::Library)
+    )
+}
+
+fn label_error(error: JsValue) -> String {
+    error.as_string().unwrap_or_else(|| format!("{error:?}"))
+}
+
+pub(crate) fn start() {
+    let _ = eframe::WebLogger::init(log::LevelFilter::Info);
+    spawn_local(async {
+        if let Err(error) = run().await
+            && let Some(document) = web_sys::window().and_then(|win| win.document())
+            && let Some(message) = document.get_element_by_id("startup")
+        {
+            message.set_text_content(Some(&format!(
+                "Could not open StencilCraft: {}",
+                label_error(error)
+            )));
+        }
+    });
+}
+
+async fn run() -> Result<(), JsValue> {
+    let document = web_sys::window()
+        .and_then(|win| win.document())
+        .ok_or_else(|| JsValue::from_str("No browser document"))?;
+    let canvas = document
+        .get_element_by_id("stencilcanvas")
+        .ok_or_else(|| JsValue::from_str("Missing editor canvas"))?
+        .dyn_into::<web_sys::HtmlCanvasElement>()?;
+    eframe::WebRunner::new()
+        .start(
+            canvas,
+            eframe::WebOptions::default(),
+            Box::new(|cc| {
+                crate::framework::install_headless(&cc.egui_ctx)?;
+                let mut app = StencilApp::new(None).with_egui(cc);
+                app.web_files.ctx = Some(cc.egui_ctx.clone());
+                Ok(Box::new(app))
+            }),
+        )
+        .await?;
+    if let Some(message) = document.get_element_by_id("startup") {
+        message.remove();
+    }
+    Ok(())
+}
+
+async fn pick(kind: Read, tab: u64) -> Result<Option<Upload>, String> {
+    let dialog = rfd::AsyncFileDialog::new();
+    let dialog = match kind {
+        Read::Document => dialog.add_filter("StencilCraft", &[stencilcraft_doc::FORMAT_EXTENSION]),
+        Read::Svg => dialog.add_filter("SVG", &["svg", "svgz"]),
+        Read::Image => {
+            let extensions: Vec<_> = stencilcraft_import::FORMAT_CAPABILITIES
+                .iter()
+                .filter(|capability| capability.raster)
+                .flat_map(|capability| capability.extensions.iter().copied())
+                .collect();
+            dialog.add_filter("Images", &extensions)
+        }
+    };
+    let Some(handle) = dialog.pick_file().await else {
+        return Ok(None);
+    };
+    let file = handle.inner();
+    if file.size() > MAX_INPUT as f64 {
+        return Err("The file exceeds the 64 MiB input limit".to_owned());
+    }
+    let buffer = JsFuture::from(file.array_buffer())
+        .await
+        .map_err(label_error)?;
+    let bytes = js_sys::Uint8Array::new(&buffer);
+    if bytes.length() as usize > MAX_INPUT {
+        return Err("The file exceeds the 64 MiB input limit".to_owned());
+    }
+    Ok(Some(Upload {
+        kind,
+        name: handle.file_name(),
+        bytes: bytes.to_vec(),
+        tab,
+    }))
+}
+
+fn download(name: &str, bytes: &[u8]) -> Result<(), JsValue> {
+    let window = web_sys::window().ok_or_else(|| JsValue::from_str("No browser window"))?;
+    let document = window
+        .document()
+        .ok_or_else(|| JsValue::from_str("No browser document"))?;
+    let body = document
+        .body()
+        .ok_or_else(|| JsValue::from_str("Missing page body"))?;
+    let anchor = document
+        .create_element("a")?
+        .dyn_into::<web_sys::HtmlAnchorElement>()?;
+    let chunks = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
+    let blob = web_sys::Blob::new_with_u8_array_sequence(&chunks)?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob)?;
+    anchor.set_download(name);
+    anchor.set_href(&url);
+    if let Err(error) = body.append_child(&anchor) {
+        let _ = web_sys::Url::revoke_object_url(&url);
+        return Err(error);
+    }
+    anchor.click();
+    anchor.remove();
+    // Give the browser time to take its reference to the Blob after the click.
+    let revoke_url = url.clone();
+    let revoke = Closure::once_into_js(move || {
+        let _ = web_sys::Url::revoke_object_url(&revoke_url);
+    });
+    if window
+        .set_timeout_with_callback_and_timeout_and_arguments_0(revoke.unchecked_ref(), 1000)
+        .is_err()
+    {
+        let _ = web_sys::Url::revoke_object_url(&url);
+    }
+    Ok(())
+}
+
+impl StencilApp {
+    pub(crate) fn web_unavailable(&mut self) {
+        self.status = "This action is not available in the browser preview.".to_owned();
+    }
+
+    pub(crate) fn web_pick(&mut self, kind: Read) {
+        if self.web_files.pending.is_some() {
+            return;
+        }
+        let (send, receive) = channel();
+        let tab = self.tabs.active;
+        let ctx = self.web_files.ctx.clone();
+        self.web_files.pending = Some(receive);
+        spawn_local(async move {
+            let _ = send.send(pick(kind, tab).await);
+            if let Some(ctx) = ctx {
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    pub(crate) fn web_shortcuts(&mut self, ctx: &eframe::egui::Context) {
+        use eframe::egui::{Key, Modifiers};
+        if ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::O)) {
+            self.web_pick(Read::Document);
+        }
+        if ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::S)) {
+            self.web_save(true);
+        }
+    }
+
+    pub(crate) fn web_finish_pick(&mut self) {
+        let Some(ready) = self.web_files.pending.as_ref().map(Receiver::try_recv) else {
+            return;
+        };
+        use std::sync::mpsc::TryRecvError;
+        let upload = match ready {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("File picker stopped".to_owned()),
+            Ok(result) => result,
+        };
+        self.web_files.pending = None;
+        match upload {
+            Ok(Some(upload)) => {
+                if !matches!(upload.kind, Read::Document) && upload.tab != self.tabs.active {
+                    self.status =
+                        "Import cancelled because the active document changed.".to_owned();
+                    return;
+                }
+                self.web_apply_upload(upload);
+            }
+            Ok(None) => {}
+            Err(error) => self.status = error,
+        }
+    }
+
+    fn web_apply_upload(&mut self, upload: Upload) {
+        let Upload {
+            kind, name, bytes, ..
+        } = upload;
+        match kind {
+            Read::Document => {
+                let loaded = std::str::from_utf8(&bytes)
+                    .map_err(|error| error.to_string())
+                    .and_then(|json| {
+                        stencilcraft_doc::Document::load_json(json)
+                            .map_err(|error| error.to_string())
+                    });
+                match loaded {
+                    Ok(doc) => {
+                        if self.install_opened_document(doc, None) {
+                            self.doc_title = std::path::Path::new(&name)
+                                .file_stem()
+                                .and_then(|stem| stem.to_str())
+                                .unwrap_or(&name)
+                                .to_owned();
+                            self.new_doc.open = false;
+                            self.status = format!("opened {name}");
+                        }
+                    }
+                    Err(error) => self.status = format!("{name}: {error}"),
+                }
+            }
+            Read::Svg => {
+                let path = std::path::Path::new(&name);
+                let is_svg = path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| {
+                        ext.eq_ignore_ascii_case("svg") || ext.eq_ignore_ascii_case("svgz")
+                    });
+                if !is_svg {
+                    self.status = "Select an SVG or SVGZ file.".to_owned();
+                    return;
+                }
+                if !matches!(
+                    craft_file_import::format_for(&name, &bytes),
+                    Some(
+                        craft_file_import::ImportFormat::Svg
+                            | craft_file_import::ImportFormat::Svgz
+                    )
+                ) {
+                    self.status = format!("{name}: not a recognised SVG file");
+                    return;
+                }
+                let options = self.import_options_for(path);
+                match stencilcraft_import::import_bytes(&bytes, &name, &options) {
+                    Ok(doc) => self.add_imported_shapes(doc, &name),
+                    Err(error) => self.status = error.to_string(),
+                }
+            }
+            Read::Image => {
+                match stencilcraft_raster::decode(&bytes).and_then(|pixels| {
+                    let transparent = stencilcraft_raster::has_transparency(&pixels);
+                    stencilcraft_raster::place(&pixels, &name, 300.0)
+                        .map(|image| (image, transparent))
+                }) {
+                    Ok((image, transparent)) => {
+                        self.place_image(image);
+                        if transparent
+                            && self.prefs.png_autotrace
+                            && name.to_ascii_lowercase().ends_with(".png")
+                        {
+                            self.autotrace_latest_image();
+                        }
+                    }
+                    Err(error) => self.status = format!("{name}: {error}"),
+                }
+            }
+        }
+    }
+
+    pub(crate) fn web_save(&mut self, update_save_point: bool) {
+        let suffix = if update_save_point { "" } else { " copy" };
+        let name = format!(
+            "{}{suffix}.{}",
+            self.doc_title,
+            stencilcraft_doc::FORMAT_EXTENSION
+        );
+        self.status = match self
+            .engine
+            .doc
+            .save_json()
+            .map_err(|error| error.to_string())
+            .and_then(|text| download(&name, text.as_bytes()).map_err(label_error))
+        {
+            Ok(()) => {
+                if update_save_point {
+                    self.saved_document = self.engine.doc.clone();
+                }
+                format!("requested download of {name}")
+            }
+            Err(error) => error,
+        };
+    }
+
+    pub fn import_image_dialog(&mut self) {
+        self.web_pick(Read::Image);
+    }
+
+    pub fn import_vector_dialog(&mut self, _kind: file_menu::ImportKind) {
+        self.web_unavailable();
+    }
+
+    pub fn export_dialog(&mut self, kind: file_menu::ExportKind) {
+        let name = format!("export.{}", kind.extension());
+        self.status = match self
+            .export_bytes(kind)
+            .and_then(|bytes| download(&name, &bytes).map_err(label_error))
+        {
+            Ok(()) => format!("requested download of {name}"),
+            Err(error) => error,
+        };
+    }
+
+    pub fn save_copy_dialog(&mut self) {
+        self.web_save(false);
+    }
+
+    pub fn save_selection_dialog(&mut self) {
+        self.web_unavailable();
+    }
+}

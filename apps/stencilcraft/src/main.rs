@@ -112,6 +112,13 @@ mod sizing_templates;
 mod text_tool;
 mod tool_rail;
 mod trace_panel;
+#[cfg(target_arch = "wasm32")]
+mod web;
+
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    web::start();
+}
 
 const APP_ICON_PNG: &[u8] = if cfg!(stencilcraft_nightly_v1) {
     include_bytes!("../../../assets/app-icon/stencilcraft-nightly.png")
@@ -1348,6 +1355,7 @@ fn parse_cli_args(args: &[std::ffi::OsString], nightly: bool) -> Result<CliActio
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> Result<(), String> {
     let argv: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     // Plain `--version` or `--help` are answered before logging, root validation, or any window.
@@ -1669,6 +1677,8 @@ pub enum CanvasViewCommand {
 }
 
 pub struct StencilApp {
+    #[cfg(target_arch = "wasm32")]
+    web_files: web::Files,
     /// The panel arrangement the dock shows and edits.
     pub workspace: Arc<Workspace<WorkspacePanel>>,
     /// The dock's panel specs; one value across frames, so the dock reads them once.
@@ -2122,6 +2132,8 @@ impl StencilApp {
         let saved_document = engine.doc.clone();
         Self {
             workspace: default_workspace(),
+            #[cfg(target_arch = "wasm32")]
+            web_files: web::Files::default(),
             panel_specs: Tracked::new(WorkspaceSpecs::default()),
             engine,
             native_menu: None,
@@ -2389,6 +2401,13 @@ impl StencilApp {
     }
 
     pub fn with_egui(mut self, cc: &eframe::CreationContext) -> Self {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(prefs) = cc
+            .storage
+            .and_then(|storage| eframe::get_value(storage, "web_prefs"))
+        {
+            self.prefs = prefs;
+        }
         if let Some(port) = self.control_port {
             let ctx = cc.egui_ctx.clone();
             self.control_jobs = control::serve(port, move || ctx.request_repaint());
@@ -2582,6 +2601,13 @@ impl StencilApp {
     /// Switch to Make and bring Properties forward: the Send controls live in that panel,
     /// which may sit behind another tab (Geometry is the default). Returns `false` when the
     /// panel could not be activated, so a caller that queued work for it can cancel.
+    #[cfg(target_arch = "wasm32")]
+    pub fn show_send(&mut self) -> bool {
+        self.web_unavailable();
+        false
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn show_send(&mut self) -> bool {
         use craft_behavior::dock::Action;
         self.send_mode = true;
@@ -4626,13 +4652,35 @@ impl StencilApp {
     }
 
     fn build_menu_bar(&self) -> Vec<menus::MenuItem<TopMenuAction>> {
-        menus::build(self)
+        #[cfg(not(target_arch = "wasm32"))]
+        return menus::build(self);
+        #[cfg(target_arch = "wasm32")]
+        menus::build_web(self)
     }
 
     pub fn handle_menu_action(&mut self, action: TopMenuAction) {
+        #[cfg(target_arch = "wasm32")]
+        if !web::action_available(action) {
+            self.web_unavailable();
+            return;
+        }
         match action {
+            #[cfg(target_arch = "wasm32")]
+            TopMenuAction::OpenDoc => self.web_pick(web::Read::Document),
+            #[cfg(target_arch = "wasm32")]
+            TopMenuAction::ImportSvg => self.web_pick(web::Read::Svg),
+            #[cfg(target_arch = "wasm32")]
+            TopMenuAction::SaveDoc | TopMenuAction::SaveAsDoc => self.web_save(true),
+            #[cfg(target_arch = "wasm32")]
+            TopMenuAction::ExportSvg => self.export_dialog(file_menu::ExportKind::ArtworkSvg),
+            #[cfg(target_arch = "wasm32")]
+            TopMenuAction::ExportPrintCutSvg
+            | TopMenuAction::ExportDxf
+            | TopMenuAction::ExportGcode
+            | TopMenuAction::ExportTiledSvg => self.web_unavailable(),
             TopMenuAction::NewDoc => self.open_new_document(0),
             TopMenuAction::NewFromTemplate => self.open_new_document(2),
+            #[cfg(not(target_arch = "wasm32"))]
             TopMenuAction::OpenDoc => {
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("StencilCraft", &[stencilcraft_doc::FORMAT_EXTENSION])
@@ -4649,6 +4697,7 @@ impl StencilApp {
                     self.open_document(&path);
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             TopMenuAction::SaveDoc => {
                 let pick = match &self.open_path {
                     Some(p) => Some(std::path::PathBuf::from(p)),
@@ -4665,6 +4714,7 @@ impl StencilApp {
                     self.save_to(path.to_string_lossy().into_owned());
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             TopMenuAction::SaveAsDoc => {
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("StencilCraft", &[stencilcraft_doc::FORMAT_EXTENSION])
@@ -4677,6 +4727,7 @@ impl StencilApp {
                 }
             }
             TopMenuAction::SaveCopyDoc => self.save_copy_dialog(),
+            #[cfg(not(target_arch = "wasm32"))]
             TopMenuAction::ImportSvg => {
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("SVG", &["svg", "svgz"])
@@ -4686,6 +4737,7 @@ impl StencilApp {
                 }
             }
             TopMenuAction::ImportImage => self.import_image_dialog(),
+            #[cfg(not(target_arch = "wasm32"))]
             TopMenuAction::ExportSvg => {
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("SVG", &["svg"])
@@ -4704,6 +4756,7 @@ impl StencilApp {
                     }
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             TopMenuAction::ExportPrintCutSvg => {
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("SVG", &["svg"])
@@ -4723,6 +4776,7 @@ impl StencilApp {
                     }
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             TopMenuAction::ExportDxf => {
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("DXF", &["dxf"])
@@ -4741,6 +4795,7 @@ impl StencilApp {
                     }
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             TopMenuAction::ExportGcode => {
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("G-code", &["gcode", "nc"])
@@ -4762,6 +4817,7 @@ impl StencilApp {
                     }
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             TopMenuAction::ExportTiledSvg => {
                 if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                     // Sheets carry registration marks: tiled jobs are assembled by hand.
@@ -5229,6 +5285,7 @@ impl StencilApp {
                         ui,
                         Title::new(title_text),
                         |ui, _| {
+                            #[cfg(not(target_arch = "wasm32"))]
                             if IconButton::new(IconId::new("home"))
                                 .label(i18n::t("Home"))
                                 .show(ui)
@@ -5544,11 +5601,13 @@ impl StencilApp {
                                 .show(ui);
                             Divider::vertical().show(ui);
                             let _ = Text::new(format!("{object_count} objects")).show(ui);
+                            #[cfg(not(target_arch = "wasm32"))]
                             let (mode_label, variant) = if send_mode {
                                 ("← Design", Variant::SECONDARY)
                             } else {
                                 ("Make →", Variant::PRIMARY)
                             };
+                            #[cfg(not(target_arch = "wasm32"))]
                             if Button::new(mode_label)
                                 .id_salt("opt-send-mode")
                                 .variant(variant)
@@ -8443,7 +8502,10 @@ fn request_screenshot(ctx: &egui::Context, path: String, job: control::Job) {
 
 impl eframe::App for StencilApp {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        #[cfg(not(target_arch = "wasm32"))]
         eframe::set_value(storage, "recent_files", &self.recent_files);
+        #[cfg(target_arch = "wasm32")]
+        eframe::set_value(storage, "web_prefs", &self.prefs);
     }
 
     fn on_exit(&mut self) {
@@ -8489,7 +8551,13 @@ impl eframe::App for StencilApp {
             self.native_menu = Some(menu);
         }
         self.handle_keyboard_shortcuts(ui.ctx());
+        #[cfg(not(target_arch = "wasm32"))]
         self.autosave_tick();
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.web_shortcuts(ui.ctx());
+            self.web_finish_pick();
+        }
         if std::mem::take(&mut self.quit_requested) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }

@@ -6524,6 +6524,7 @@ dependencies = [
  "craft-gcode",
  "craft-plotter",
  "futures-util",
+ "js-sys",
  "nusb",
  "serde",
  "serialport",
@@ -6533,6 +6534,8 @@ dependencies = [
  "toml",
  "vectorcraft-geom",
  "vectorcraft-pathops",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

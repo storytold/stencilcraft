@@ -104,6 +104,7 @@ impl StencilApp {
         self.pen_draft = None;
         self.box_preview = None;
         self.kerf_preview_cache = None;
+        self.gcode_preview_cache.reset();
         self.snap_lines.clear();
     }
 

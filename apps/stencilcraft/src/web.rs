@@ -47,6 +47,7 @@ pub(crate) fn action_available(action: Action) -> bool {
             | Action::CancelSend
             | Action::LoadOnMat(_)
             | Action::Print
+            | Action::NotYet
             | Action::ShowPanel(WorkspacePanel::Library)
     )
 }
@@ -332,12 +333,21 @@ impl StencilApp {
         self.web_unavailable();
     }
 
+    /// Keep the cut-export and artwork-only SVG commands distinct, as on desktop.
+    pub(crate) fn web_export_svg(&mut self) {
+        let bytes =
+            stencilcraft_import::write_document(&self.engine.doc, "svg", file_menu::EXPORT_DPI)
+                .map_err(|error| error.to_string());
+        self.web_download_export("export.svg", bytes);
+    }
+
     pub fn export_dialog(&mut self, kind: file_menu::ExportKind) {
         let name = format!("export.{}", kind.extension());
-        self.status = match self
-            .export_bytes(kind)
-            .and_then(|bytes| download(&name, &bytes).map_err(label_error))
-        {
+        self.web_download_export(&name, self.export_bytes(kind));
+    }
+
+    fn web_download_export(&mut self, name: &str, bytes: Result<Vec<u8>, String>) {
+        self.status = match bytes.and_then(|bytes| download(name, &bytes).map_err(label_error)) {
             Ok(()) => format!("requested download of {name}"),
             Err(error) => error,
         };

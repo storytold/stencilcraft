@@ -4672,7 +4672,7 @@ impl StencilApp {
             #[cfg(target_arch = "wasm32")]
             TopMenuAction::SaveDoc | TopMenuAction::SaveAsDoc => self.web_save(true),
             #[cfg(target_arch = "wasm32")]
-            TopMenuAction::ExportSvg => self.export_dialog(file_menu::ExportKind::ArtworkSvg),
+            TopMenuAction::ExportSvg => self.web_export_svg(),
             #[cfg(target_arch = "wasm32")]
             TopMenuAction::ExportPrintCutSvg
             | TopMenuAction::ExportDxf

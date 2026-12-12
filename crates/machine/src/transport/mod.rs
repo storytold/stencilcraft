@@ -33,11 +33,11 @@ mod ble_central;
 ))]
 mod ble_gatt;
 #[cfg(any(test, all(feature = "web-bluetooth", target_arch = "wasm32")))]
-mod cameo4_probe;
+mod silhouette_ble_probe;
 #[cfg(all(feature = "web-bluetooth", target_arch = "wasm32"))]
 mod web_bluetooth;
 #[cfg(all(feature = "web-bluetooth", target_arch = "wasm32"))]
-pub use {cameo4_probe::Cameo4Probe, web_bluetooth::probe_cameo4};
+pub use {silhouette_ble_probe::SilhouetteBleProbe, web_bluetooth::probe_silhouette_ble};
 #[cfg(all(feature = "bluetooth", target_os = "linux"))]
 mod bluetooth;
 mod net;

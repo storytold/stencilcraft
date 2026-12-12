@@ -1,4 +1,4 @@
-//! Chrome Web Bluetooth adapter for the read-only Cameo 4 probe. The raw
+//! Chrome Web Bluetooth adapter for read-only Silhouette probes. The raw
 //! transport is private so this cannot send arbitrary jobs from the browser.
 
 use std::{
@@ -19,11 +19,10 @@ use web_sys::{
 use super::{
     AsyncTransport,
     ble_gatt::{INDICATE, MAX_REPLY, PACKET, SERVICE, WRITE},
-    cameo4_probe::{Cameo4Probe, probe},
+    silhouette_ble_probe::{SilhouetteBleProbe, by_advertised_name, chooser_names, probe},
 };
-use crate::{ESC_STATUS, MachineError};
+use crate::{DeviceRegistry, ESC_STATUS, MachineError};
 
-const NAMES: &[&str] = &["CAMEO 4", "Cameo 4"];
 const OP_TIMEOUT_MS: i32 = 5_000;
 const CONNECT_TIMEOUT_MS: i32 = 20_000;
 
@@ -49,11 +48,11 @@ impl Drop for ProbeReservation {
     }
 }
 
-/// Request the browser's explicit chooser, confirm a Cameo 4 and read its
+/// Request the browser's explicit chooser, confirm a built-in Silhouette BLE profile and read its
 /// firmware/readiness. No job, registration, or motion commands are available
 /// here. Call directly from a user gesture, before other awaits. A dismissed
 /// chooser returns None. An unavailable browser API returns an export fallback.
-pub async fn probe_cameo4() -> Result<Option<Cameo4Probe>, MachineError> {
+pub async fn probe_silhouette_ble() -> Result<Option<SilhouetteBleProbe>, MachineError> {
     let _reservation = ProbeReservation::acquire()?;
     let window =
         web_sys::window().ok_or_else(|| error("use a browser window or export the file"))?;
@@ -61,7 +60,14 @@ pub async fn probe_cameo4() -> Result<Option<Cameo4Probe>, MachineError> {
         error("not available in this browser or on this origin; export the file instead")
     })?;
 
-    let filters: Vec<_> = NAMES
+    let registry = DeviceRegistry::builtin();
+    let names = chooser_names(registry);
+    if names.is_empty() {
+        return Err(error(
+            "no supported cutter profiles are available; export the file instead",
+        ));
+    }
+    let filters: Vec<_> = names
         .iter()
         .map(|name| {
             let filter = BluetoothLeScanFilterInit::new();
@@ -89,14 +95,13 @@ pub async fn probe_cameo4() -> Result<Option<Cameo4Probe>, MachineError> {
             ));
         }
     };
-    if !device
-        .name()
-        .is_some_and(|name| name.eq_ignore_ascii_case("CAMEO 4"))
-    {
-        return Err(error(
-            "the selected device is not the supported Cameo 4 candidate",
-        ));
-    }
+    let name = device.name();
+    let model = name
+        .as_deref()
+        .and_then(|name| by_advertised_name(registry, name))
+        .ok_or_else(|| {
+            error("the selected device has no unique supported Silhouette BLE profile")
+        })?;
     let server = device
         .gatt()
         .ok_or_else(|| error("the selected device has no GATT server"))?;
@@ -176,7 +181,7 @@ pub async fn probe_cameo4() -> Result<Option<Cameo4Probe>, MachineError> {
         _notify: notify,
         _disconnected: disconnected,
     };
-    let result = probe(&mut transport).await;
+    let result = probe(&mut transport, model).await;
     transport.disconnect().await?;
     result.map(Some)
 }

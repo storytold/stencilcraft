@@ -146,8 +146,10 @@ consume stale data. A future browser session should reconnect explicitly after
 such a failure. Browser transfer boundaries are not protocol message boundaries.
 
 **Browser Bluetooth preview API.** The optional `web-bluetooth` feature uses
-the same async transport boundary and GATT profile for a read-only Cameo 4
-firmware and readiness check. It requires Chrome with Web Bluetooth on a
+the same async transport boundary and GATT profile to identify supported built-in
+Silhouette BLE profiles and read firmware and readiness. Exact chooser names
+come from the built-in registry; a complete firmware reply must identify the
+same model before readiness is queried. It requires Chrome with Web Bluetooth on a
 secure origin and a user-initiated chooser. It does not connect without
 permission, expose motion/cut commands, or enable Bluetooth Classic. The API
 reports unsupported browsers and exits on timeout or disconnect; file export
@@ -157,6 +159,7 @@ yet, and the Chrome-to-cutter check has not been tested on hardware.
 Compile it with the scoped flag above and `--features web-bluetooth`.
 The [desktop BLE verification](machine.md#bluetooth-le-on-linux) is evidence
 for the GATT profile, not a claim that this browser route is hardware-tested.
+Cameo 4 is still the first browser hardware verification target.
 
 ### `DeviceRegistry` (`registry.rs`)
 

@@ -1,8 +1,11 @@
 //! `run --in FILE [--command JSON]... [--apply-kerf MM] [--kerf-join miter|round|bevel]
 //!      [--kerf-limit N] [--tile-sheet WxH] [--overlap MM] [--tile-prefix PREFIX]
-//!      [--tile-marks] --export OUT`
+//!      [--tile-marks] [--stitch-length MM] [--hoop WxH] [--no-lock-stitches]
+//!      [--line-width MM] [--satin-spacing MM] [--fill STITCH] [--fill-spacing MM]
+//!      [--fill-angle DEG] [--fill-for COLOUR=STITCH[,SPACING[,ANGLE]]]... --export OUT`
 
-use super::pipeline::{self, PipelineError, Tiling};
+use super::pipeline::{self, ExportProfiles, PipelineError, Tiling};
+use stencilcraft_embroidery::EmbroiderySettings;
 use stencilcraft_gcode::GcodeSettings;
 
 pub struct RunRequest {
@@ -18,6 +21,8 @@ pub struct RunRequest {
     pub tile_marks: bool,
     /// Cut profile for `.gcode` exports; other formats ignore it.
     pub gcode: GcodeSettings,
+    /// Stitch settings for `.pes` exports; other formats ignore them.
+    pub embroidery: EmbroiderySettings,
     /// Pixels per inch for `.png`/`.jpg` exports.
     pub dpi: f64,
     /// `--kerf-join` / `--kerf-limit`: corner handling for `--apply-kerf`.
@@ -38,6 +43,7 @@ impl Default for RunRequest {
             tile_prefix: None,
             tile_marks: false,
             gcode: GcodeSettings::default(),
+            embroidery: EmbroiderySettings::default(),
             dpi: 300.0,
             kerf_options: stencilcraft_kerf::OffsetOptions::default(),
             commands: Vec::new(),
@@ -162,6 +168,78 @@ impl RunRequest {
                         ))
                     })?;
                 }
+                "--stitch-length" => {
+                    let v = value()?;
+                    req.embroidery.stitch_length_mm = v.trim().parse().map_err(|_| {
+                        PipelineError::User(format!("--stitch-length {v}: expected mm"))
+                    })?;
+                    let length = req.embroidery.stitch_length_mm;
+                    check_alone("--stitch-length", v, |s| s.stitch_length_mm = length)?;
+                }
+                "--hoop" => {
+                    let v = value()?;
+                    req.embroidery.hoop =
+                        stencilcraft_embroidery::Hoop::parse(v).ok_or_else(|| {
+                            PipelineError::User(format!(
+                                "--hoop {v}: expected WxH in mm (e.g. 100x100 or 130x180)"
+                            ))
+                        })?;
+                }
+                "--line-width" => {
+                    let v = value()?;
+                    req.embroidery.line_width_mm = Some(v.trim().parse().map_err(|_| {
+                        PipelineError::User(format!("--line-width {v}: expected mm"))
+                    })?);
+                    let width = req.embroidery.line_width_mm;
+                    check_alone("--line-width", v, |s| s.line_width_mm = width)?;
+                }
+                "--satin-spacing" => {
+                    let v = value()?;
+                    req.embroidery.satin_spacing_mm = v.trim().parse().map_err(|_| {
+                        PipelineError::User(format!("--satin-spacing {v}: expected mm"))
+                    })?;
+                    let spacing = req.embroidery.satin_spacing_mm;
+                    check_alone("--satin-spacing", v, |s| s.satin_spacing_mm = spacing)?;
+                }
+                "--fill" => {
+                    let v = value()?;
+                    req.embroidery.fill = match v.trim() {
+                        "none" => None,
+                        name => Some(stencilcraft_embroidery::FillStitch::parse(name).ok_or_else(
+                            || {
+                                PipelineError::User(format!(
+                                    "--fill {v}: expected tatami, split-satin, cross, open or none"
+                                ))
+                            },
+                        )?),
+                    };
+                }
+                "--fill-for" => {
+                    let v = value()?;
+                    req.embroidery.colour_fills.push(parse_colour_fill(v).ok_or_else(|| {
+                        PipelineError::User(format!(
+                            "--fill-for {v}: expected COLOUR=STITCH[,SPACING[,ANGLE]], such as #ff0000=cross,2.5,45 (stitches: tatami, split-satin, cross, open, none)"
+                        ))
+                    })?);
+                }
+                "--fill-spacing" => {
+                    let v = value()?;
+                    req.embroidery.fill_spacing_mm = Some(v.trim().parse().map_err(|_| {
+                        PipelineError::User(format!("--fill-spacing {v}: expected mm"))
+                    })?);
+                }
+                "--fill-angle" => {
+                    let v = value()?;
+                    req.embroidery.fill_angle_deg = v.trim().parse().map_err(|_| {
+                        PipelineError::User(format!("--fill-angle {v}: expected degrees"))
+                    })?;
+                    let angle = req.embroidery.fill_angle_deg;
+                    check_alone("--fill-angle", v, |s| s.fill_angle_deg = angle)?;
+                }
+                "--no-lock-stitches" => {
+                    req.embroidery.lock_stitches = false;
+                    advance = 1;
+                }
                 "--export" => req.export = Some(value()?.to_string()),
                 "--dpi" => {
                     let v = value()?;
@@ -181,6 +259,15 @@ impl RunRequest {
                         "       --feed MM_PER_MIN --power S --engrave-power S --passes N --ramp --laser-mode dynamic|constant"
                     );
                     println!("       --dpi N (PNG/JPEG exports; 300, 600, 1200 …)");
+                    println!(
+                        "       --stitch-length MM --hoop WxH --no-lock-stitches --line-width MM --satin-spacing MM (PES embroidery exports)"
+                    );
+                    println!(
+                        "       --fill tatami|split-satin|cross|open|none --fill-spacing MM --fill-angle DEG (PES: shapes with a fill)"
+                    );
+                    println!(
+                        "       --fill-for COLOUR=STITCH[,SPACING[,ANGLE]] (repeatable; PES: the fill of operations of that colour)"
+                    );
                     std::process::exit(0);
                 }
                 "--" => {
@@ -220,8 +307,52 @@ impl RunRequest {
             };
             t.marks |= req.tile_marks;
         }
+        // The fill flags depend on each other (a spacing fits one stitch and not another), so
+        // they are checked together once all are read.
+        req.embroidery.validate().map_err(|e| {
+            PipelineError::User(format!("--fill, --fill-spacing or --fill-for: {e}"))
+        })?;
         Ok(req)
     }
+}
+
+/// Checks one embroidery setting by itself, so a bad value is named with its flag even when
+/// the export is not embroidery, and whatever flags came before it. Settings that depend on
+/// each other are checked together once all are read.
+fn check_alone(
+    flag: &str,
+    value: &str,
+    set: impl FnOnce(&mut stencilcraft_embroidery::EmbroiderySettings),
+) -> Result<(), PipelineError> {
+    let mut alone = stencilcraft_embroidery::EmbroiderySettings::default();
+    set(&mut alone);
+    alone
+        .validate()
+        .map_err(|e| PipelineError::User(format!("{flag} {value}: {e}")))
+}
+
+/// `COLOUR=STITCH[,SPACING[,ANGLE]]`: the fill stitch for operations of one colour.
+fn parse_colour_fill(text: &str) -> Option<stencilcraft_embroidery::ColourFill> {
+    let (colour, rest) = text.split_once('=')?;
+    let mut parts = rest.split(',').map(str::trim);
+    let fill = match parts.next()? {
+        "none" => None,
+        name => Some(stencilcraft_embroidery::FillStitch::parse(name)?),
+    };
+    let mut number = || match parts.next() {
+        None | Some("") => Some(None),
+        Some(part) => part.parse::<f64>().ok().map(Some),
+    };
+    let (spacing_mm, angle_deg) = (number()?, number()?);
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(stencilcraft_embroidery::ColourFill {
+        colour: colour.trim().to_string(),
+        fill,
+        spacing_mm,
+        angle_deg,
+    })
 }
 
 /// Parses a small non-negative integer flag, naming it in the error.
@@ -236,6 +367,19 @@ fn parse_count(flag: &str, value: &str) -> Result<u32, PipelineError> {
 pub fn execute(req: RunRequest) -> Result<(), String> {
     let input = req.input.clone().unwrap_or_default();
     let export = req.export.clone().unwrap_or_default();
+    let mut profiles = ExportProfiles {
+        gcode: req.gcode,
+        dpi: req.dpi,
+        embroidery: req.embroidery,
+    };
+    if profiles.embroidery.label.is_empty() {
+        // The machine lists the design under this name: the export's file stem.
+        profiles.embroidery.label = std::path::Path::new(&export)
+            .file_stem()
+            .and_then(std::ffi::OsStr::to_str)
+            .unwrap_or_default()
+            .to_string();
+    }
     let mut engine = stencilcraft_engine::Engine::new(crate::load_document(&input)?);
     for command in req.commands {
         let effect = engine.run(command).map_err(|e| format!("--command: {e}"))?;
@@ -247,8 +391,7 @@ pub fn execute(req: RunRequest) -> Result<(), String> {
         &req.kerf_options,
         req.tiling.as_ref(),
         &export,
-        &req.gcode,
-        req.dpi,
+        &profiles,
     )
     .map_err(|e| e.to_string())?;
     for r in reports {
@@ -350,6 +493,124 @@ mod tests {
         // Defaults otherwise: a bare run keeps the documented profile.
         let plain = RunRequest::parse(&args(&["--in", "a", "--export", "b.gcode"])).unwrap();
         assert_eq!(plain.gcode, GcodeSettings::default());
+    }
+
+    #[test]
+    fn embroidery_flags_parse_and_bad_ones_are_named() {
+        let ok = RunRequest::parse(&args(&[
+            "--in",
+            "a",
+            "--export",
+            "b.pes",
+            "--stitch-length",
+            "3",
+            "--hoop",
+            "130x180",
+            "--no-lock-stitches",
+            "--line-width",
+            "3.5",
+            "--satin-spacing",
+            "0.5",
+            "--fill-spacing",
+            "3",
+            "--fill",
+            "cross",
+            "--fill-angle",
+            "45",
+            "--fill-for",
+            "#ff0000=open,3,30",
+            "--fill-for",
+            "#00f=none",
+        ]))
+        .unwrap();
+        assert_eq!(
+            ok.embroidery.colour_fills,
+            vec![
+                stencilcraft_embroidery::ColourFill {
+                    colour: "#ff0000".to_string(),
+                    fill: Some(stencilcraft_embroidery::FillStitch::Open),
+                    spacing_mm: Some(3.0),
+                    angle_deg: Some(30.0),
+                },
+                stencilcraft_embroidery::ColourFill {
+                    colour: "#00f".to_string(),
+                    fill: None,
+                    spacing_mm: None,
+                    angle_deg: None,
+                },
+            ]
+        );
+        assert_eq!(
+            ok.embroidery.fill,
+            Some(stencilcraft_embroidery::FillStitch::Cross)
+        );
+        assert_eq!(ok.embroidery.fill_spacing_mm, Some(3.0));
+        assert_eq!(ok.embroidery.fill_angle_deg, 45.0);
+        let none = RunRequest::parse(&args(&["--in", "a", "--export", "b.pes", "--fill", "none"]))
+            .unwrap();
+        assert_eq!(none.embroidery.fill, None);
+        assert_eq!(ok.embroidery.line_width_mm, Some(3.5));
+        assert_eq!(ok.embroidery.satin_spacing_mm, 0.5);
+        assert_eq!(ok.embroidery.stitch_length_mm, 3.0);
+        assert_eq!(ok.embroidery.hoop, stencilcraft_embroidery::Hoop::LARGE);
+        assert!(!ok.embroidery.lock_stitches);
+        let plain = RunRequest::parse(&args(&["--in", "a", "--export", "b.pes"])).unwrap();
+        assert_eq!(plain.embroidery, EmbroiderySettings::default());
+        // A spacing no fill could have does not matter when fills are left out, wherever
+        // among the flags that is said.
+        for flags in [
+            [
+                "--fill-spacing",
+                "20",
+                "--stitch-length",
+                "3",
+                "--fill",
+                "none",
+            ],
+            [
+                "--fill",
+                "none",
+                "--stitch-length",
+                "3",
+                "--fill-spacing",
+                "20",
+            ],
+        ] {
+            let mut argv = args(&["--in", "a", "--export", "b.pes"]);
+            argv.extend(flags.iter().map(|s| s.to_string()));
+            assert!(RunRequest::parse(&argv).is_ok(), "{flags:?}");
+        }
+        for flags in [
+            vec!["--stitch-length", "long"],
+            vec!["--stitch-length", "0"],
+            vec!["--stitch-length", "NaN"],
+            vec!["--hoop", "100"],
+            vec!["--hoop", "0x100"],
+            vec!["--line-width", "-2"],
+            vec!["--line-width", "wide"],
+            vec!["--satin-spacing", "0"],
+            vec!["--fill", "zigzag"],
+            vec!["--fill-angle", "steep"],
+            vec!["--fill-angle", "1000"],
+            vec!["--fill-spacing", "close"],
+            // 0.5 mm is a row spacing, but too small for a cross.
+            vec!["--fill-spacing", "0.5", "--fill", "cross"],
+            vec!["--fill", "cross", "--fill-spacing", "0.5"],
+            vec!["--fill-for", "cross"],
+            vec!["--fill-for", "#ff0000=zigzag"],
+            vec!["--fill-for", "#ff0000=cross,wide"],
+            vec!["--fill-for", "#ff0000=cross,2,45,9"],
+            vec!["--fill-for", "red=cross"],
+            vec!["--fill-for", "#ff0000=cross,0.5"],
+        ] {
+            let mut argv = args(&["--in", "a", "--export", "b.pes"]);
+            argv.extend(flags.iter().map(|s| s.to_string()));
+            let err = match RunRequest::parse(&argv) {
+                Ok(_) => panic!("accepted {flags:?}"),
+                Err(err) => err.to_string(),
+            };
+            assert!(err.contains(flags[0]), "{flags:?} -> {err}");
+        }
     }
 
     #[test]

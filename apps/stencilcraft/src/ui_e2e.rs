@@ -416,6 +416,44 @@ fn boot_app() -> egui_kittest::Harness<'static, StencilApp> {
 }
 
 #[test]
+fn the_operation_settings_popover_offers_the_embroidery_fill() {
+    use crate::embroidery_fills::FillChoice;
+    let mut h = boot_app();
+    add_nested_fixture(h.state_mut());
+    h.run_steps(8);
+    let (id, name) = {
+        let op = &h.state().engine.doc.operations[0];
+        (op.id, op.name.clone())
+    };
+    h.get_by_label(&format!("Operation settings {name}"))
+        .click();
+    h.run_steps(8);
+    let shown = |h: &egui_kittest::Harness<'static, StencilApp>, label: &str| {
+        h.query_all_by_label_contains(label).next().is_some()
+    };
+    assert!(shown(&h, "Embroidery fill"), "the fill choice is offered");
+    // The standard fill has no settings of its own.
+    assert!(!shown(&h, "Row spacing") && !shown(&h, "Fill angle"));
+    h.state_mut().set_operation_fill(
+        id,
+        FillChoice::Stitch(stencilcraft_embroidery::FillStitch::Open),
+        None,
+        0.0,
+    );
+    h.run_steps(8);
+    assert!(shown(&h, "Row spacing") && shown(&h, "Fill angle"));
+    assert!(!shown(&h, "Cross size"));
+    h.state_mut().set_operation_fill(
+        id,
+        FillChoice::Stitch(stencilcraft_embroidery::FillStitch::Cross),
+        None,
+        0.0,
+    );
+    h.run_steps(8);
+    assert!(shown(&h, "Cross size") && !shown(&h, "Row spacing"));
+}
+
+#[test]
 fn real_dock_double_click_on_operation_row_highlights() {
     let mut h = boot_app();
     add_nested_fixture(h.state_mut());

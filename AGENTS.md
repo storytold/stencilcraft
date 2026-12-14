@@ -144,6 +144,7 @@ crates/
   svg/              # SVG import/export
   dxf/              # DXF (R14 ASCII, LWPOLYLINE) export
   gcode/            # Grbl-style G-code export
+  embroidery/       # PES embroidery export (running stitch, satin bands, fill stitches)
   engine/           # command model + undo/redo (serde-tagged commands)
   ui-egui/          # egui frontend: canvas painter, panels, theme tokens
   mcp/              # JSON-lines control protocol / MCP server core (stdio)

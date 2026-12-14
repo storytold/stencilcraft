@@ -1,3 +1,4 @@
+use crate::embroidery_fills::{self, FillChoice};
 use crate::rows::TagTarget;
 use crate::{StencilApp, live_number, operations, panels};
 use craft_behavior::Selection;
@@ -280,6 +281,34 @@ impl StencilApp {
                 .iter()
                 .map(|preset| Entry::new(preset.kind(), preset.label()))
                 .collect();
+        // The embroidery fill of operations of this colour, from the preferences.
+        let stored = op
+            .color
+            .as_deref()
+            .and_then(|colour| embroidery_fills::entry(&self.prefs.embroidery_fills, colour))
+            .cloned();
+        let own_spacing = |choice: FillChoice| match choice {
+            FillChoice::Stitch(stitch) => stitch.default_spacing_mm(),
+            _ => 0.0,
+        };
+        let fill_before = (
+            stored.as_ref().map_or(
+                FillChoice::Standard,
+                embroidery_fills::EmbroideryFill::choice,
+            ),
+            stored.as_ref().and_then(|fill| fill.spacing_mm),
+            stored
+                .as_ref()
+                .and_then(|fill| fill.angle_deg)
+                .unwrap_or(0.0),
+        );
+        let mut fill_choice = fill_before.0;
+        let mut fill_spacing = fill_before.1.unwrap_or(own_spacing(fill_choice));
+        let mut fill_angle = fill_before.2;
+        let fill_entries: Vec<Entry<FillChoice>> = FillChoice::ALL
+            .iter()
+            .map(|choice| Entry::new(*choice, choice.label()))
+            .collect();
         let _ = craft_ui::popover::Popover::new("Operation settings", Bind::bound(&mut open))
             .opened_by(&anchor)
             .show(ui, |ui, _| {
@@ -333,6 +362,37 @@ impl StencilApp {
                     )
                 });
                 ui.horizontal(|ui| number(ui, "Kerf", &mut settings.kerf_mm, 0.0..=10.0, "{n} mm"));
+                // How the embroidery export fills this operation's shapes. It goes by the
+                // operation's colour, so the popover says that others share it.
+                let _ = Select::new(
+                    "Embroidery fill",
+                    Bind::bound(&mut fill_choice),
+                    &fill_entries,
+                )
+                .show(ui);
+                if let FillChoice::Stitch(stitch) = fill_choice {
+                    let spacing_label = if stitch == stencilcraft_embroidery::FillStitch::Cross {
+                        "Cross size"
+                    } else {
+                        "Row spacing"
+                    };
+                    ui.horizontal(|ui| {
+                        number(
+                            ui,
+                            spacing_label,
+                            &mut fill_spacing,
+                            stitch.spacing_range(),
+                            "{n} mm",
+                        )
+                    });
+                    ui.horizontal(|ui| {
+                        number(ui, "Fill angle", &mut fill_angle, -360.0..=360.0, "{n}°")
+                    });
+                }
+                if fill_choice != FillChoice::Standard {
+                    let _ =
+                        Text::new("The fill applies to every operation of this colour").show(ui);
+                }
                 if Button::new("Close")
                     .size(ControlSize::Sm)
                     .show(ui)
@@ -353,10 +413,63 @@ impl StencilApp {
                 settings,
             }));
         }
+        // Another stitch starts from its own spacing: the ranges differ.
+        let fill_spacing = (fill_choice == fill_before.0
+            && (fill_spacing - own_spacing(fill_choice)).abs() > 1e-9)
+            .then_some(fill_spacing);
+        if (fill_choice, fill_spacing, fill_angle) != fill_before {
+            self.set_operation_fill(id, fill_choice, fill_spacing, fill_angle);
+        }
         if open && !close {
             self.op_settings = Some((id, anchor));
         } else {
             self.op_settings = None;
+        }
+    }
+
+    /// Chooses how the embroidery export fills the shapes of operation `id`, and of every
+    /// other operation of its colour. An operation that has no colour of its own yet is
+    /// given the one it is shown in, so the choice has something to go by.
+    pub(crate) fn set_operation_fill(
+        &mut self,
+        id: u64,
+        choice: FillChoice,
+        spacing_mm: Option<f64>,
+        angle_deg: f64,
+    ) {
+        let Some(op) = self.engine.doc.operations.iter().find(|op| op.id == id) else {
+            return;
+        };
+        let colour = match op.color.clone() {
+            Some(colour) => colour,
+            None if choice == FillChoice::Standard => return,
+            None => {
+                let colour = hex_of(self.operation_colour(op));
+                if self
+                    .run_command_result(Command::Document(DocumentCommand::OperationSetColor {
+                        id,
+                        color: Some(colour.clone()),
+                    }))
+                    .is_err()
+                {
+                    return;
+                }
+                colour
+            }
+        };
+        let angle_deg = (angle_deg != 0.0).then_some(angle_deg);
+        if embroidery_fills::set(
+            &mut self.prefs.embroidery_fills,
+            &colour,
+            choice,
+            spacing_mm,
+            angle_deg,
+        ) {
+            self.save_prefs();
+            self.status = format!(
+                "embroidery fill of operations coloured {colour}: {}",
+                choice.label()
+            );
         }
     }
 

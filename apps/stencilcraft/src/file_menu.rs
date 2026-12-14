@@ -1,5 +1,5 @@
 //! File-menu actions beyond open/save: import of the other vector formats (DXF, PDF, AI/EPS),
-//! export to PDF/PNG/JPEG, Save Selection As and Close Tab.
+//! export to PDF/PNG/JPEG and embroidery stitches, Save Selection As and Close Tab.
 
 use crate::StencilApp;
 
@@ -113,6 +113,55 @@ impl StencilApp {
         {
             Ok(()) => format!("exported {} to {}", kind.label(), path.display()),
             Err(e) => format!("{} export failed: {e}", kind.label()),
+        };
+    }
+
+    /// The document as a PES embroidery file for the smallest standard hoop it fits in, named
+    /// `label` on the machine.
+    pub fn export_embroidery(
+        &self,
+        label: &str,
+    ) -> Result<stencilcraft_embroidery::Exported, String> {
+        let settings = stencilcraft_embroidery::EmbroiderySettings {
+            label: label.to_owned(),
+            colour_fills: crate::embroidery_fills::colour_fills(&self.prefs.embroidery_fills),
+            ..Default::default()
+        };
+        stencilcraft_embroidery::export_in_standard_hoop(&self.engine.doc, &settings)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn export_embroidery_dialog(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("PES", &["pes"])
+            .set_file_name("export.pes")
+            .save_file()
+        else {
+            return;
+        };
+        let label = path
+            .file_stem()
+            .and_then(std::ffi::OsStr::to_str)
+            .unwrap_or_default()
+            .to_owned();
+        self.status = match self.export_embroidery(&label).and_then(|exported| {
+            std::fs::write(&path, &exported.bytes)
+                .map(|()| exported.report)
+                .map_err(|e| e.to_string())
+        }) {
+            // The status line is where the user learns what the file does not carry, and in
+            // which order to thread the machine.
+            Ok(report) => format!(
+                "exported PES to {}: {}{}; {}",
+                path.display(),
+                report.summary(),
+                report
+                    .sewing_order()
+                    .map(|order| format!("; sewing order: {order}"))
+                    .unwrap_or_default(),
+                report.warnings.join("; ")
+            ),
+            Err(e) => format!("PES export failed: {e}"),
         };
     }
 
@@ -232,6 +281,32 @@ mod tests {
         assert!(app.engine.undo());
         assert!(!app.is_modified());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn embroidery_export_picks_a_hoop_and_refuses_what_fits_none() {
+        let mut app = StencilApp::new(None);
+        app.run_command(Command::ShapeAddRect {
+            x: 10.0,
+            y: 10.0,
+            width: 120.0,
+            height: 60.0,
+        });
+        let exported = app.export_embroidery("demo").expect("exports");
+        assert!(exported.bytes.starts_with(b"#PES"));
+        assert!(exported.report.stitches > 0);
+        // Wider than the small field, so the large one is chosen and reported.
+        assert!(exported.report.hoop.width_mm >= exported.report.width_mm);
+        assert!(!exported.report.warnings.is_empty());
+
+        app.run_command(Command::ShapeAddRect {
+            x: 0.0,
+            y: 0.0,
+            width: 400.0,
+            height: 400.0,
+        });
+        let refused = app.export_embroidery("demo").expect_err("too large");
+        assert!(refused.contains("hoop"), "{refused}");
     }
 
     #[test]

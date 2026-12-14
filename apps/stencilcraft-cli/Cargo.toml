@@ -20,6 +20,7 @@ craft-raster-codecs = { workspace = true }
 stencilcraft-doc = { workspace = true }
 stencilcraft-geom = { workspace = true }
 stencilcraft-dxf = { workspace = true }
+stencilcraft-embroidery = { workspace = true }
 stencilcraft-engine = { workspace = true }
 stencilcraft-machine = { workspace = true }
 stencilcraft-gcode = { workspace = true }

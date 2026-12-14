@@ -116,6 +116,7 @@ fn layers() -> Result<(), String> {
         "crates/svg",
         "crates/dxf",
         "crates/gcode",
+        "crates/embroidery",
         "crates/tiling",
         "crates/layout",
         "crates/kerf",
@@ -145,6 +146,7 @@ fn layers() -> Result<(), String> {
             "crates/svg",
             "crates/dxf",
             "crates/gcode",
+            "crates/embroidery",
             "crates/pdf",
             "crates/import",
         ]

@@ -186,6 +186,7 @@ class TrustedSourcePreparation(unittest.TestCase):
             'platforms: \'["linux-x86_64","macos-aarch64"]\'',
             'platforms: \'["windows-x86_64","linux-x86_64","linux-x86_64"]\'',
             'platforms: \'["windows-x86_64","macos-x86_64"]\'',
+            'platforms: \'["windows-x86_64","linux-x86_64","macos-aarch64"]\'',
             'platforms: \'["windows-x86_64","linux-arm64"]\'',
             'platforms: \'["windows-x86_64", "linux-x86_64"]\'',
             'platforms: ["windows-x86_64","linux-x86_64"]',

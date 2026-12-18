@@ -1390,7 +1390,7 @@ source = "git+https://github.com/storytold/craft-libs?rev=351401b89f3a58c33535ab
 [[package]]
 name = "craft-gcode"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=4d079960e2c4e0d0dc370b3f74fa4851515ffe24#4d079960e2c4e0d0dc370b3f74fa4851515ffe24"
+source = "git+https://github.com/storytold/craft-libs?rev=5ad09fa7ff0b1eb6f060d07f23dfd4f758e14921#5ad09fa7ff0b1eb6f060d07f23dfd4f758e14921"
 dependencies = [
  "thiserror 2.0.21",
 ]
@@ -1686,7 +1686,6 @@ dependencies = [
 [[package]]
 name = "craft-stencilcraft-document"
 version = "0.1.0"
-source = "git+https://github.com/storytold/craft-libs?rev=351401b89f3a58c33535abc50f73f15c8c8181d6#351401b89f3a58c33535abc50f73f15c8c8181d6"
 dependencies = [
  "craft-atomic",
  "craft-stencilcraft-format",
@@ -2436,10 +2435,14 @@ source = "git+https://github.com/storytold/egui.git?rev=14c39fed181756be6f357c28
 dependencies = [
  "eframe",
  "egui",
+ "egui-wgpu",
+ "image",
  "kittest",
  "log",
+ "pollster",
  "serde",
  "toml",
+ "wgpu",
 ]
 
 [[package]]
@@ -6335,6 +6338,7 @@ dependencies = [
  "craft-window",
  "eframe",
  "egui_kittest",
+ "image",
  "js-sys",
  "kurbo",
  "log",
@@ -6454,6 +6458,8 @@ dependencies = [
  "stencilcraft-dispatch",
  "stencilcraft-doc",
  "stencilcraft-geom",
+ "stencilcraft-raster",
+ "stencilcraft-scan",
  "thiserror 2.0.21",
 ]
 
@@ -6598,6 +6604,16 @@ dependencies = [
  "serde",
  "stencilcraft-doc",
  "stencilcraft-geom",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "stencilcraft-scan"
+version = "0.1.0"
+dependencies = [
+ "kurbo",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 

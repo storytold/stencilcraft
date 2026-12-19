@@ -110,7 +110,7 @@ pub struct ColourFill {
     pub angle_deg: Option<f64>,
 }
 
-/// Export settings shared by the CLI, MCP and the desktop app.
+/// Export settings shared by the CLI and the desktop app.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EmbroiderySettings {
     /// The longest stitch, in millimetres.

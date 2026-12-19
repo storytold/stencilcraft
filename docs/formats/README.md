@@ -42,7 +42,7 @@ pub trait FormatHandler: Sync {
 
 Wired in: CLI `import --in FILE` and every `--in FILE` (`run`, `tile-preview`, `cut`,
 `print-cut`), and MCP `doc.open` / `doc_open`. PES export is wired in as CLI
-`run --export OUT.pes`, MCP `export.pes` / `export_pes` and the desktop File › Export menu.
+`run --export OUT.pes` and the desktop File › Export menu.
 
 ## Vendor file compatibility
 

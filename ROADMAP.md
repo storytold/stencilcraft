@@ -142,8 +142,7 @@ Completed items should be marked here only when behavior is usable end-to-end.
   outline, as tatami (the standard), split satin, cross stitch or open rows, with a row
   spacing (or cross size) and an angle. The stitch goes by the operation's colour, because
   the document has no field for it: Operation settings › Embroidery fill (kept in the app
-  preferences), `--fill-for COLOUR=STITCH`, or `fills` over MCP; `--fill` / `fill` set the
-  standard. Holes stay open; rows under each other are sewn in one go and the needle
+  preferences) or `--fill-for COLOUR=STITCH`. The CLI sets the default with `--fill`. Holes stay open; rows under each other are sewn in one go and the needle
   travels between the parts of a forked shape. Measured: tests check that fills stay
   inside the shape, leave holes open, cover the area at their spacing, keep to the longest
   stitch and give every cross both diagonals; one design with all four fills was rendered
@@ -151,18 +150,19 @@ Completed items should be marked here only when behavior is usable end-to-end.
   controls are covered by a headless UI test, not looked at in the window. No underlay or
   pull compensation.
 - 2026-12-08 — Satin stitch in the PES export: a shape whose line is 1 mm or wider is sewn
-  as a satin band of that width along its outline, with the stitches fanning round curves
-  and corners and every other stitch shortened where they crowd on the inside; thinner
-  lines stay running stitch. The width is the shape's stroke width (`shapes.set-stroke-width`,
-  Panels › Stroke) or one given for the export (`--line-width`, `line_width`), and the
-  spacing is set with `--satin-spacing` / `satin_spacing`. Measured: tests check band width, side
+  as a satin band along its outline. The band follows the stroke width up to 10 mm.
+  Wider strokes produce a 10 mm band and a warning. Stitches fan round curves
+  and corners, with every other stitch shortened where they crowd on the inside.
+  Thinner lines stay running stitch. The width is the shape's stroke width (`shapes.set-stroke-width`,
+  Panels › Stroke) or one given for the export (`--line-width`), and the
+  spacing is set with `--satin-spacing`. Measured: tests check band width, side
   alternation, closure and spacing on lines, curves and corners; one design was rendered
   from the file and looked at. Not measured: nothing sewn on a machine. SVG import does not
   read stroke widths.
 - 2026-12-08 — PES embroidery export: the document's contours are written as running
   stitch in a Brother PES file (version 1 with a full PEC part), one colour block per
   visible operation, with lock stitches, trims between contours, a stitch-length setting
-  and a hoop fit check (`run --export OUT.pes`, MCP `export.pes`, File › Export). Written
+  and a hoop fit check (`run --export OUT.pes` and File › Export). Written
   from public format descriptions only (`docs/formats/pes.md`). Fills and thread colours are not written. Measured: the test decoder reads back every stitch where
   the design put it. Not measured: no file has been loaded on a machine or in another
   program yet.

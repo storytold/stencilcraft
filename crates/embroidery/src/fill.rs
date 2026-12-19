@@ -14,6 +14,9 @@ use kurbo::{Affine, Point};
 
 use crate::plan::{self, MAX_RUN_POINTS, PlanError};
 
+mod joins;
+use joins::Joins;
+
 /// The closest and widest rows of a fill, in millimetres.
 pub const FILL_SPACING_MM: RangeInclusive<f64> = 0.2..=10.0;
 /// The smallest and largest cross of a cross stitch fill, in millimetres.
@@ -175,7 +178,11 @@ pub fn fill(
             return Err(PlanError::NotFinite);
         }
         if contour.len() >= 3 {
-            polygons.push(contour.iter().map(|point| level * *point).collect());
+            let polygon: Vec<_> = contour.iter().map(|point| level * *point).collect();
+            if polygon.iter().any(|p| !p.is_finite()) {
+                return Err(PlanError::NotFinite);
+            }
+            polygons.push(polygon);
         }
     }
     // A cross is sewn wherever a square's centre is inside, however narrow the shape is
@@ -187,7 +194,7 @@ pub fn fill(
     let rows = Rows::scan(&polygons, settings.spacing_mm, shortest)?;
     let runs = match settings.stitch {
         FillStitch::Cross => cross_runs(&rows)?,
-        stitch => row_runs(&rows, stitch, settings.stitch_length_mm)?,
+        stitch => row_runs(&rows, &polygons, stitch, settings.stitch_length_mm)?,
     };
     let turned = Affine::rotate(settings.angle_deg.to_radians());
     // Lock stitches also occupy positions in the output.
@@ -230,6 +237,9 @@ impl Rows {
             spacing,
             spans: Vec::new(),
         };
+        if polygons.is_empty() {
+            return Ok(empty);
+        }
         let heights = || polygons.iter().flatten().map(|point| point.y);
         let (top, bottom) = (
             heights().fold(f64::INFINITY, f64::min),
@@ -240,7 +250,10 @@ impl Rows {
             (top / spacing - 0.5).ceil(),
             (bottom / spacing - 0.5).ceil() - 1.0,
         );
-        if !(first.is_finite() && last.is_finite()) || last < first {
+        if !(first.is_finite() && last.is_finite()) {
+            return Err(PlanError::TooManyPoints);
+        }
+        if last < first {
             return Ok(empty);
         }
         if last - first + 1.0 > MAX_ROWS || first.abs() > 1e15 || last.abs() > 1e15 {
@@ -264,7 +277,11 @@ impl Rows {
                     let y = (row + 0.5) * spacing;
                     let along = (y - upper.y) / (lower.y - upper.y);
                     if let Some(cuts) = crossings.get_mut((row - first) as usize) {
-                        cuts.push(upper.x + along * (lower.x - upper.x));
+                        let x = upper.x + along * (lower.x - upper.x);
+                        if !x.is_finite() {
+                            return Err(PlanError::NotFinite);
+                        }
+                        cuts.push(x);
                     }
                     total += 1;
                     if total > MAX_RUN_POINTS {
@@ -368,7 +385,10 @@ fn overlap(a: &Span, b: &Span) -> bool {
 /// Splits the rows into sections. A span continues the section of the span above it when the
 /// two lie over each other and over nothing else; where the shape forks or two arms meet, new
 /// sections start.
-fn sections(rows: &Rows) -> Vec<Section> {
+fn sections(
+    rows: &Rows,
+    mut connected: impl FnMut(usize, Span, Span) -> Result<bool, PlanError>,
+) -> Result<Vec<Section>, PlanError> {
     let mut sections: Vec<Section> = Vec::new();
     // The section each span of the row above belongs to.
     let mut above: Vec<usize> = Vec::new();
@@ -390,7 +410,11 @@ fn sections(rows: &Rows) -> Vec<Section> {
                         .filter_map(|beside| spans.get(beside))
                         .all(|beside| !overlap(other, beside)) =>
                 {
-                    above.get(first).copied()
+                    if connected(row - 1, *other, *span)? {
+                        above.get(first).copied()
+                    } else {
+                        None
+                    }
                 }
                 _ => None,
             };
@@ -409,17 +433,37 @@ fn sections(rows: &Rows) -> Vec<Section> {
         above = here;
         spans_above = spans;
     }
-    sections
+    Ok(sections)
 }
 
 /// Sews every section of `rows`, the nearest one next, joining sections that start where the
 /// last one ended.
 fn row_runs(
     rows: &Rows,
+    polygons: &[Vec<Point>],
     stitch: FillStitch,
     stitch_length: f64,
 ) -> Result<Vec<Vec<Point>>, PlanError> {
-    let mut waiting: Vec<Option<Section>> = sections(rows).into_iter().map(Some).collect();
+    let mut joins = Joins::new(rows, polygons)?;
+    let sections = sections(rows, |row, above, below| {
+        // A section can be sewn from any corner. Check both possible
+        // connections before grouping the spans into one continuous run.
+        let (left, right) = if stitch == FillStitch::SplitSatin {
+            (below.1, below.0)
+        } else {
+            below
+        };
+        Ok(joins.inside(
+            row,
+            Point::new(above.0, rows.y(row)),
+            Point::new(left, rows.y(row + 1)),
+        )? && joins.inside(
+            row,
+            Point::new(above.1, rows.y(row)),
+            Point::new(right, rows.y(row + 1)),
+        )?)
+    })?;
+    let mut waiting: Vec<Option<Section>> = sections.into_iter().map(Some).collect();
     let sorted = waiting.len() <= MAX_SORTED_SECTIONS;
     let mut runs: Vec<Vec<Point>> = Vec::new();
     let mut at: Option<Point> = None;
@@ -461,11 +505,12 @@ fn row_runs(
         // The needle sews on into this section only where the shape itself carries on: from
         // the row it stopped on to the next one, between spans that lie over each other.
         // Anything else is a way across open fabric, which is travelled, not sewn.
-        let carries_on = match (ended, section.row(entry, 0)) {
-            (Some((row, span)), Some((next, start))) => {
+        let carries_on = match (ended, section.row(entry, 0), at, points.first()) {
+            (Some((row, span)), Some((next, start)), Some(from), Some(to)) => {
                 away <= JOIN_ROWS * rows.spacing
                     && row.abs_diff(next) == 1
                     && overlap(&span, &start)
+                    && joins.inside(row.min(next), from, *to)?
             }
             _ => false,
         };
@@ -675,7 +720,6 @@ fn push_split(out: &mut Vec<Point>, to: Point, shifted: bool) {
 fn cross_runs(rows: &Rows) -> Result<Vec<Vec<Point>>, PlanError> {
     let size = rows.spacing;
     // The squares of each row whose centre is inside, as stretches along the row.
-    let mut squares = 0.0;
     let mut stretches: Vec<Vec<Span>> = Vec::with_capacity(rows.spans.len());
     for spans in &rows.spans {
         let mut row: Vec<Span> = Vec::new();
@@ -687,7 +731,6 @@ fn cross_runs(rows: &Rows) -> Result<Vec<Vec<Point>>, PlanError> {
             if to <= from {
                 continue;
             }
-            squares += (to - from) / size;
             match row.last_mut() {
                 Some(last) if from <= last.1 => last.1 = last.1.max(to),
                 _ => row.push((from, to)),
@@ -695,9 +738,14 @@ fn cross_runs(rows: &Rows) -> Result<Vec<Vec<Point>>, PlanError> {
         }
         stretches.push(row);
     }
-    // Two positions for every cross, and two more where a row of crosses turns round.
-    let turns: usize = stretches.iter().map(Vec::len).sum();
-    if (squares + turns as f64) * 2.0 > MAX_RUN_POINTS as f64 {
+    // Count merged stretches. Every cross adds two positions and each stretch
+    // turns once. Its start may coincide with the end of the previous row.
+    let minimum: f64 = stretches
+        .iter()
+        .flatten()
+        .map(|(left, right)| 2.0 * ((right - left) / size).round() + 1.0)
+        .sum();
+    if !minimum.is_finite() || minimum > MAX_RUN_POINTS as f64 {
         return Err(PlanError::TooManyPoints);
     }
     let grid = Rows {
@@ -705,7 +753,10 @@ fn cross_runs(rows: &Rows) -> Result<Vec<Vec<Point>>, PlanError> {
         spacing: size,
         spans: stretches,
     };
-    let mut waiting: Vec<Option<Section>> = sections(&grid).into_iter().map(Some).collect();
+    let mut waiting: Vec<Option<Section>> = sections(&grid, |_, _, _| Ok(true))?
+        .into_iter()
+        .map(Some)
+        .collect();
     let sorted = waiting.len() <= MAX_SORTED_SECTIONS;
     let top_left = Entry {
         from_top: true,
@@ -831,6 +882,39 @@ mod tests {
             Point::new(x + width, y + height),
             Point::new(x, y + height),
         ]
+    }
+
+    #[test]
+    fn a_joined_cross_row_reuses_its_start() {
+        let mut options = settings(FillStitch::Cross);
+        options.spacing_mm = 1.0;
+        let runs = fill(&[rect(0.0, 0.0, 976.0, 256.0)], &options).unwrap();
+        assert_eq!(needle_positions(&runs), 499_969);
+    }
+
+    #[test]
+    fn empty_contours_and_overflowing_row_bounds_are_different() {
+        let mut options = settings(FillStitch::Tatami);
+        options.spacing_mm = 0.2;
+        assert!(fill(&[], &options).unwrap().is_empty());
+        assert!(fill(&[rect(0.0, 1e308, 4.0, 1e307)], &options).is_err());
+    }
+
+    #[test]
+    fn a_gap_between_consecutive_rows_requires_travel() {
+        for stitch in [FillStitch::Tatami, FillStitch::Open, FillStitch::SplitSatin] {
+            let mut options = settings(stitch);
+            options.spacing_mm = 0.4;
+            let solid = [rect(0.0, 0.0, 4.0, 0.8)];
+            assert_eq!(fill(&solid, &options).unwrap().len(), 1);
+            for bottom in [0.3, 0.48] {
+                // The second gap misses even a sample halfway between the rows.
+                let separate = [rect(0.0, 0.0, 4.0, bottom), rect(0.0, 0.5, 4.0, 0.3)];
+                let runs = fill(&separate, &options).unwrap();
+                assert_eq!(runs.len(), 2, "{stitch:?} {bottom}");
+                assert!(stitches(&runs).iter().all(|(a, b)| a.y == b.y));
+            }
+        }
     }
 
     #[test]

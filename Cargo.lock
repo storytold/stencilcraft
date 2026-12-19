@@ -6814,7 +6814,6 @@ dependencies = [
  "craft-raster-codecs",
  "serde_json",
  "stencilcraft-doc",
- "stencilcraft-embroidery",
  "stencilcraft-engine",
  "stencilcraft-gcode",
  "stencilcraft-geom",

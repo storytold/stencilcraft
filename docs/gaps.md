@@ -322,12 +322,12 @@ clean-room posture for studying Silhouette Studio and Cricut Design Space.
     order animation, pass stepping, tabs/overcut/focus overlays, a time estimate and
     machine extents.
 
-52. **Embroidery export**: `run --export OUT.pes`, `export.pes` and File › Export write
+52. **Embroidery export**: `run --export OUT.pes` and File › Export write
     outlines to a PES file, one colour block per operation: as satin bands where a shape's
     line is 1 mm or wider (`shapes.set-stroke-width`, Panels › Stroke) and as running
     stitch otherwise ([`formats/pes.md`](formats/pes.md)). A shape with a fill is filled
     under its outline, as tatami, split satin, cross stitch or open rows; the stitch goes by
-    the operation's colour (Operation settings › Embroidery fill, `--fill-for`, `fills`).
+    the operation's colour (Operation settings › Embroidery fill or `--fill-for`).
     Missing: line widths from SVG import
     (`stroke-width` is not read; the shared reader does not report it); a fill stitch kept
     in the document or set per shape (the document has no field for it, so the choice lives

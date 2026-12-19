@@ -130,11 +130,7 @@ impl StencilApp {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub fn export_embroidery_dialog(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("PES", &["pes"])
-            .set_file_name("export.pes")
-            .save_file()
-        else {
+        let Some(path) = self.picker.save(&[("PES", &["pes"])], "export.pes") else {
             return;
         };
         let label = path
@@ -321,6 +317,38 @@ mod tests {
         assert!(app.engine.undo());
         assert!(!app.is_modified());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn embroidery_dialog_obeys_scripted_cancel_and_save() {
+        use crate::pickers::{Pick, Picker};
+        let dir = std::env::temp_dir().join(format!(
+            "sc-pes-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("scripted.pes");
+        let mut app = StencilApp::new(None);
+        app.run_command(Command::ShapeAddRect {
+            x: 1.0,
+            y: 1.0,
+            width: 20.0,
+            height: 20.0,
+        });
+        app.picker = Picker::scripted([Pick::Cancel, Pick::Path(path.clone())]);
+        app.export_embroidery_dialog();
+        assert_eq!(app.picker.remaining(), Some(1));
+        assert!(!path.exists());
+        app.export_embroidery_dialog();
+        assert_eq!(app.picker.remaining(), Some(0));
+        assert!(std::fs::read(&path).unwrap().starts_with(b"#PES"));
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]

@@ -44,11 +44,11 @@ marked below.
     at most 10 mm wide (our own cautious limit); a wider line is sewn 10 mm wide and the
     report says so.
   - Any other shape is sewn as **running stitch**: a single line of stitches.
-- Running stitches are spaced evenly by arc length, no further apart than the stitch length
-  (default 2.5 mm, 0.5 to 12 mm). Corners sharper than 20° stay needle positions. Details
-  shorter than 0.3 mm are merged into their neighbours, so that no stitch is that short; the
-  stitch beside such a detail can then be up to 0.3 mm longer than the stitch length. A
-  contour shorter than 0.3 mm is left out and counted in the report.
+- Running stitches start evenly spaced by arc length, up to the chosen stitch length
+  (default 2.5 mm, 0.5 to 12 mm). Corners sharper than 20° start as needle positions.
+  The planner then merges details shorter than 0.3 mm into neighbouring stitches.
+  A stitch can grow at both ends and exceed the chosen length. A contour shorter
+  than 0.3 mm is left out and counted in the report.
 - With lock stitches on (the default), each contour starts and ends with a short back step
   so the thread does not pull out. On a satin band the step lies on the line, where the
   band covers it.
@@ -109,10 +109,9 @@ is not part of the document:
   given the one it is shown in when a stitch is chosen for it.
 - CLI: `--fill-for COLOUR=STITCH[,SPACING[,ANGLE]]`, repeatable, such as
   `--fill-for '#ff0000=cross,2.5' --fill-for '#0000ff=open,2,45'`.
-- MCP: `fills: [{colour, fill, spacing?, angle?}]`.
 
 Operations of a colour not in the list, or with no colour, get the standard fill
-(`--fill`, `--fill-spacing`, `--fill-angle`; `fill`, `fill_spacing`, `fill_angle`).
+(`--fill`, `--fill-spacing`, `--fill-angle`).
 
 ## What is not written
 
@@ -146,7 +145,7 @@ A shape's line width is its stroke width in the document (`production.stroke_wid
 - The shape: **Panels › Stroke** in the desktop app, or the command
   `shapes.set-stroke-width {ids, width_mm}` (`null` clears it) through MCP or
   `run --command`.
-- The export: `--line-width MM` (CLI) or `line_width` (MCP) gives a width to every shape
+- The export: `--line-width MM` (CLI) gives a width to every shape
   that has none of its own.
 
 A width above 10 mm is sewn 10 mm wide (the export says so). SVG import does not read
@@ -225,4 +224,3 @@ repository.
   [--no-lock-stitches] [--line-width MM] [--satin-spacing MM]
   [--fill tatami|split-satin|cross|open|none] [--fill-spacing MM] [--fill-angle DEG]
   [--fill-for COLOUR=STITCH[,SPACING[,ANGLE]]]...`
-- MCP: `export_pes` (`export.pes`), see [`../mcp.md`](../mcp.md).

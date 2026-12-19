@@ -1,5 +1,6 @@
 use super::{Affine, Clip, Document, GroupChild, PT_PER_MM, co, limits, mask};
 use crate::i18n::t;
+use kurbo::Shape as _;
 use stencilcraft_doc::{FillGradient, Group, canvas::format_hex_color};
 
 pub(super) fn decode(data: &[u8]) -> Result<(Clip, bool), String> {
@@ -109,6 +110,10 @@ impl Reader<'_> {
             Some(co::Paint::Gradient(g)) => {
                 let space = xf * g.transform.unwrap_or(Affine::IDENTITY);
                 let direction = space * g.end - space * g.start;
+                let (start, end) =
+                    super::gradient_axis(shape.path.bounding_box(), direction.atan2());
+                self.simplified |=
+                    start.distance(space * g.start) > 1e-7 || end.distance(space * g.end) > 1e-7;
                 if let (Some(first), Some(last)) = (g.stops.first(), g.stops.last())
                     && let (Some(from), Some(to)) =
                         (self.colour(&first.colour), self.colour(&last.colour))
@@ -259,12 +264,13 @@ mod tests {
 
     #[test]
     fn reports_nonstandard_gradient_stops_but_keeps_the_endpoint_colours() {
-        for (start, end, midpoint, last_midpoint, expected_loss) in [
-            (0., 1., 0.5, 0.5, false),
-            (0.25, 1., 0.5, 0.5, true),
-            (0., 0.75, 0.5, 0.5, true),
-            (0., 1., 0.3, 0.5, true),
-            (0., 1., 0.5, 0.7, true),
+        for (start, end, midpoint, last_midpoint, inset, expected_loss) in [
+            (0., 1., 0.5, 0.5, 0., false),
+            (0., 1., 0.5, 0.5, 25., true),
+            (0.25, 1., 0.5, 0.5, 0., true),
+            (0., 0.75, 0.5, 0.5, 0., true),
+            (0., 1., 0.3, 0.5, 0., true),
+            (0., 1., 0.5, 0.7, 0., true),
         ] {
             let (clip, loss) = paste_path(|path| {
                 let mut last = co::Stop {
@@ -282,8 +288,8 @@ mod tests {
                         },
                         last,
                     ],
-                    start: (0., 25.).into(),
-                    end: (100., 25.).into(),
+                    start: (inset, 25.).into(),
+                    end: (100. - inset, 25.).into(),
                     ..Default::default()
                 })];
             });

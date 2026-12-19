@@ -1517,7 +1517,7 @@ fn apply(engine: &mut Engine, command: DocumentCommand) -> Result<Effect, Engine
             let mut doc =
                 new_from_template(template, &params).map_err(|e| invalid(e.to_string()))?;
             doc.kerf = engine.doc.kerf.clone();
-            engine.doc = doc;
+            engine.replace_document(doc);
             Ok(Effect::DocumentReset)
         }
         DocumentCommand::GroupMembers { .. }
@@ -1914,19 +1914,18 @@ fn paste(engine: &mut Engine, mode: PasteMode, offset_mm: f64) -> Result<Effect,
     let doc = &mut engine.doc;
     let mut new_ids = Vec::with_capacity(clip.shapes.len());
     let mut remap = std::collections::BTreeMap::new();
+    let eligible = |layer: &stencilcraft_doc::Layer| layer.visible && layer.takes_new_shapes();
     for (layer, shape) in &clip.shapes {
         let source_layer = if same_document {
-            doc.layer_of_shape(shape.id).or(*layer).filter(|&index| {
-                doc.layers
-                    .get(index)
-                    .is_some_and(|l| l.visible && l.takes_new_shapes())
-            })
+            doc.layer_of_shape(shape.id)
+                .or(*layer)
+                .filter(|&index| doc.layers.get(index).is_some_and(eligible))
         } else {
             None
         };
         let target = source_layer
-            .or_else(|| doc.layers.iter().rposition(|l| l.takes_new_shapes()))
-            .ok_or_else(|| invalid(format!("{NAME}: no unlocked layer to paste into")))?;
+            .or_else(|| doc.layers.iter().rposition(eligible))
+            .ok_or_else(|| invalid(format!("{NAME}: no visible unlocked layer to paste into")))?;
         let id = doc.next_shape_id;
         doc.next_shape_id = id
             .checked_add(1)
@@ -3476,6 +3475,61 @@ mod tests {
     }
 
     #[test]
+    fn paste_skips_hidden_top_layers_and_refuses_an_invisible_destination() {
+        let mut destination = three();
+        let mut hidden = stencilcraft_doc::Layer::new("Hidden");
+        hidden.visible = false;
+        destination.doc.layers.push(hidden);
+        destination.use_clipboard(three().clipboard_snapshot(&[1]).unwrap());
+        let paste = DocumentCommand::ClipboardPaste {
+            mode: PasteMode::InPlace,
+            offset_mm: 0.0,
+        };
+        run(&mut destination, paste.clone());
+        assert_eq!(order(&destination), vec![1, 2, 3, 4]);
+        destination.doc.layers[0].locked = true;
+        let before = destination.doc.clone();
+        assert!(destination.run(Command::Document(paste)).is_err());
+        assert_eq!(destination.doc, before);
+    }
+
+    #[test]
+    fn replacement_and_history_keep_clipboard_anchors_with_their_document() {
+        let mut e = three();
+        run(&mut e, DocumentCommand::ClipboardCopy { ids: vec![1] });
+        let original = e.instance_id();
+        e.run(Command::DocumentNew {
+            width_mm: 100.0,
+            height_mm: 100.0,
+        })
+        .unwrap();
+        let replacement = e.instance_id();
+        assert_ne!(original, replacement);
+        assert!(e.undo());
+        assert_eq!(e.instance_id(), original);
+        assert!(e.redo());
+        assert_eq!(e.instance_id(), replacement);
+        e.run(Command::ShapeAddRect {
+            x: 1.0,
+            y: 1.0,
+            width: 5.0,
+            height: 5.0,
+        })
+        .unwrap();
+        let paste = DocumentCommand::ClipboardPaste {
+            mode: PasteMode::InBack,
+            offset_mm: 0.0,
+        };
+        run(&mut e, paste.clone());
+        assert_eq!(order(&e), vec![1, 2], "new shape 1 is unrelated");
+        assert!(e.undo());
+        assert!(e.undo());
+        assert!(e.undo());
+        run(&mut e, paste);
+        assert_eq!(order(&e), vec![4, 1, 2, 3], "original anchor restored");
+    }
+
+    #[test]
     fn only_the_source_document_stacks_a_native_paste_against_the_original() {
         for (mode, expected) in [
             (PasteMode::InFront, vec![1, 4, 2, 3]),
@@ -3778,7 +3832,9 @@ mod tests {
             "params": {"template": "card", "params": {"fold": "horizontal"}}
         }))
         .unwrap();
+        let original = e.instance_id();
         assert_eq!(e.run(command).unwrap(), Effect::DocumentReset);
+        assert_ne!(e.instance_id(), original);
         assert_eq!(e.doc.shape_count(), 2);
         assert_eq!(e.doc.kerf.width_mm, 0.2);
         assert_eq!(e.doc.groups.len(), 1);
@@ -3792,6 +3848,7 @@ mod tests {
         e.run(Command::Undo).unwrap();
         e.run(Command::Undo).unwrap();
         assert_eq!(order(&e), vec![1, 2, 3]);
+        assert_eq!(e.instance_id(), original);
         assert!(
             e.run(Command::Document(
                 DocumentCommand::DocumentNewFromTemplate {

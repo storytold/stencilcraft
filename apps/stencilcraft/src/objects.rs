@@ -17,6 +17,14 @@ use stencilcraft_engine::{
 
 const PT_PER_MM: f64 = 72. / 25.4;
 
+/// Native linear gradients always span the path bounds along their axis.
+fn gradient_axis(bounds: kurbo::Rect, radians: f64) -> (kurbo::Point, kurbo::Point) {
+    let (sin, cos) = radians.sin_cos();
+    let span = (bounds.width() * cos.abs() + bounds.height() * sin.abs()) / 2.;
+    let delta = kurbo::Vec2::new(cos, sin) * span;
+    (bounds.center() - delta, bounds.center() + delta)
+}
+
 fn limits() -> craft_objects::Limits {
     let mut limits = craft_objects::Limits::default();
     limits.nodes = 10_000;

@@ -23,9 +23,7 @@ fn gradient(
     g: &stencilcraft_doc::production::FillGradient,
     bounds: kurbo::Rect,
 ) -> Option<co::Paint> {
-    let (sin, cos) = g.angle_deg.to_radians().sin_cos();
-    let span = (bounds.width() * cos.abs() + bounds.height() * sin.abs()) / 2.;
-    let delta = kurbo::Vec2::new(cos, sin) * span;
+    let (start, end) = super::gradient_axis(bounds, g.angle_deg.to_radians());
     let stop = |colour, offset| co::Stop {
         colour,
         offset,
@@ -35,8 +33,8 @@ fn gradient(
     Some(co::Paint::Gradient(co::Gradient {
         shape: co::GradientShape::Linear,
         stops: vec![stop(colour(&g.from)?, 0.), stop(colour(&g.to)?, 1.)],
-        start: bounds.center() - delta,
-        end: bounds.center() + delta,
+        start,
+        end,
         focal: None,
         swatch: None,
         transform: None,

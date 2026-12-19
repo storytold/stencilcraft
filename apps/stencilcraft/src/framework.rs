@@ -114,7 +114,14 @@ pub(crate) fn root_wake(ctx: &egui::Context) -> craft_host::Wake {
 /// Installs the runtime on the native app's context, with the platform's windows and the
 /// window frame `frame` decided at start, then the interface fonts. Call once, from eframe's
 /// creator.
-pub fn install(ctx: &egui::Context, frame: craft_window::policy::Decision) -> Result<(), String> {
+#[cfg(not(target_arch = "wasm32"))]
+pub fn install(
+    cc: &eframe::CreationContext<'_>,
+    frame: craft_window::policy::Decision,
+) -> Result<(), String> {
+    use craft_platform::clipboard::{Clipboard, SystemClipboard};
+    let ctx = &cc.egui_ctx;
+    let clipboard = SystemClipboard::new().with_wayland_display(cc.winit_window().cloned());
     let wake = root_wake(ctx);
     let system = SystemReader::start(move || wake.wake());
     let spec = spec(
@@ -122,6 +129,7 @@ pub fn install(ctx: &egui::Context, frame: craft_window::policy::Decision) -> Re
         Arc::new(SystemWindows),
     )
     .system(system)
+    .clipboard(Clipboard::new(clipboard))
     .frame(frame);
     install_spec(ctx, spec)
 }
@@ -299,7 +307,7 @@ pub(crate) fn clipboard_commands(ctx: &egui::Context) -> (bool, bool, bool) {
                 seen.1 = true;
                 false
             }
-            egui::Event::Paste(_) => {
+            egui::Event::Paste(_) | egui::Event::PasteImage(_) => {
                 seen.2 = true;
                 false
             }
@@ -409,4 +417,13 @@ impl CanvasInput {
             pointer,
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn install_test_clipboard(
+    ctx: &egui::Context,
+    clipboard: craft_platform::clipboard::Clipboard,
+) -> Result<(), String> {
+    let spec = spec(ShellInfo::default(), Arc::new(NoWindows)).clipboard(clipboard);
+    install_spec(ctx, spec)
 }

@@ -99,6 +99,10 @@ Completed items should be marked here only when behavior is usable end-to-end.
 
 ## Progress log
 
+- 2026-12-18 — Desktop Copy, Cut and Paste exchange paths, groups and placed images
+  through Craft Objects. Native copies retain editable text. Cross-app copies use outlines
+  and embedded pixels, and mixed pastes undo in one step.
+
 - 2026-12-18 — The shared AppShell places the editor bars, tool rail and workspace.
   New Document uses the suite's category tabs and preset grid. Profiles, Send,
   About and preview controls use shared layouts and widgets.

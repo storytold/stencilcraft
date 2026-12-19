@@ -31,6 +31,9 @@ craft-draw = { git = "https://github.com/storytold/craft-libs", rev = "4e661c4e7
 craft-raster-codecs = { git = "https://github.com/storytold/craft-libs", rev = "4e661c4e7052c6143f745ce69694378e0a76ca57" }
 craft-stencilcraft-format = { git = "https://github.com/storytold/craft-libs", rev = "4e661c4e7052c6143f745ce69694378e0a76ca57" }
 craft-stencilcraft-document = { git = "https://github.com/storytold/craft-libs", rev = "4e661c4e7052c6143f745ce69694378e0a76ca57" }
+craft-geom = { git = "https://github.com/storytold/craft-libs", rev = "4e661c4e7052c6143f745ce69694378e0a76ca57" }
+craft-objects = { git = "https://github.com/storytold/craft-libs", rev = "4e661c4e7052c6143f745ce69694378e0a76ca57" }
+craft-platform = { git = "https://github.com/storytold/craft-libs", rev = "4e661c4e7052c6143f745ce69694378e0a76ca57" }
 craft-jsonrpc = { git = "https://github.com/storytold/craft-libs", rev = "4e661c4e7052c6143f745ce69694378e0a76ca57" }
 craft-mcp = { git = "https://github.com/storytold/craft-libs", rev = "4e661c4e7052c6143f745ce69694378e0a76ca57" }
 craft-dxf = { git = "https://github.com/storytold/craft-libs", rev = "4e661c4e7052c6143f745ce69694378e0a76ca57" }

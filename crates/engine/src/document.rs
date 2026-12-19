@@ -549,11 +549,55 @@ pub struct EditorState {
 }
 
 #[derive(Debug, Clone)]
-struct Clip {
-    /// (layer index, shape) in document order.
-    shapes: Vec<(usize, stencilcraft_doc::Shape)>,
+pub struct Clip {
+    /// Native copies remember the layer. Foreign artwork gets a destination at paste time.
+    shapes: Vec<(Option<usize>, stencilcraft_doc::Shape)>,
     /// Groups wholly inside the copied shapes.
     groups: Vec<Group>,
+    images: Vec<stencilcraft_doc::RasterImage>,
+}
+
+impl Clip {
+    /// The document-order geometry and whole groups of this copy.
+    pub fn shapes(&self) -> impl Iterator<Item = &stencilcraft_doc::Shape> {
+        self.shapes.iter().map(|(_, shape)| shape)
+    }
+
+    pub fn groups(&self) -> &[Group] {
+        &self.groups
+    }
+
+    pub fn images(&self) -> &[stencilcraft_doc::RasterImage] {
+        &self.images
+    }
+
+    /// Accept only validated artwork, assigning the destination layer on paste.
+    pub fn artwork(doc: Document) -> Result<Self, EngineError> {
+        doc.validate().map_err(|e| invalid(e.to_string()))?;
+        if doc.shapes.len() > MAX_CLIPBOARD_SHAPES
+            || (doc.shapes.is_empty() && doc.images.is_empty())
+        {
+            return Err(invalid(
+                "No compatible artwork or too many clipboard shapes.".into(),
+            ));
+        }
+        Ok(Self {
+            shapes: doc.shapes.into_iter().map(|s| (None, s)).collect(),
+            groups: doc.groups,
+            images: doc.images,
+        })
+    }
+}
+
+impl Engine {
+    /// A native clipboard snapshot preserves editable text and production settings.
+    pub fn clipboard_snapshot(&self, ids: &[u64]) -> Result<Clip, EngineError> {
+        snapshot(&self.doc, ids, "clipboard.copy")
+    }
+
+    pub fn use_clipboard(&mut self, clip: Clip) {
+        self.document_state.clipboard = Some(clip);
+    }
 }
 
 fn invalid(message: String) -> EngineError {
@@ -1796,13 +1840,23 @@ fn guide_mut<'a>(
 
 /// Copies shapes to the clipboard; returns how many.
 fn copy(engine: &mut Engine, ids: &[u64], command: &str) -> Result<usize, EngineError> {
+    let clip = snapshot(&engine.doc, ids, command)?;
+    let count = clip.shapes.len();
+    engine.use_clipboard(clip);
+    Ok(count)
+}
+
+fn snapshot(
+    doc: &stencilcraft_doc::Document,
+    ids: &[u64],
+    command: &str,
+) -> Result<Clip, EngineError> {
     let ids = unique_ids(ids, command)?;
     if ids.len() > MAX_CLIPBOARD_SHAPES {
         return Err(invalid(format!(
             "{command}: at most {MAX_CLIPBOARD_SHAPES} shapes at a time"
         )));
     }
-    let doc = &engine.doc;
     if let Some(id) = ids.iter().find(|id| doc.get_shape(**id).is_none()) {
         return Err(invalid(format!("{command}: no shape has id {id}")));
     }
@@ -1810,7 +1864,7 @@ fn copy(engine: &mut Engine, ids: &[u64], command: &str) -> Result<usize, Engine
     let shapes: Vec<_> = doc
         .shapes()
         .filter(|s| selected.contains(&s.id))
-        .map(|s| (doc.layer_of_shape(s.id).unwrap_or(0), s.clone()))
+        .map(|s| (doc.layer_of_shape(s.id), s.clone()))
         .collect();
     let whole: BTreeSet<u64> = doc
         .groups
@@ -1838,9 +1892,11 @@ fn copy(engine: &mut Engine, ids: &[u64], command: &str) -> Result<usize, Engine
             ..g.clone()
         })
         .collect();
-    let count = shapes.len();
-    engine.document_state.clipboard = Some(Clip { shapes, groups });
-    Ok(count)
+    Ok(Clip {
+        shapes,
+        groups,
+        images: Vec::new(),
+    })
 }
 
 fn paste(engine: &mut Engine, mode: PasteMode, offset_mm: f64) -> Result<Effect, EngineError> {
@@ -1857,11 +1913,8 @@ fn paste(engine: &mut Engine, mode: PasteMode, offset_mm: f64) -> Result<Effect,
     let mut new_ids = Vec::with_capacity(clip.shapes.len());
     let mut remap = std::collections::BTreeMap::new();
     for (layer, shape) in &clip.shapes {
-        let target = doc
-            .layers
-            .get(*layer)
-            .filter(|l| !l.locked)
-            .map(|_| *layer)
+        let target = layer
+            .filter(|&index| doc.layers.get(index).is_some_and(|l| !l.locked))
             .or_else(|| doc.layers.iter().rposition(|l| l.takes_new_shapes()))
             .ok_or_else(|| invalid(format!("{NAME}: no unlocked layer to paste into")))?;
         let id = doc.next_shape_id;
@@ -1873,9 +1926,13 @@ fn paste(engine: &mut Engine, mode: PasteMode, offset_mm: f64) -> Result<Effect,
         let mut copy = shape.clone();
         copy.id = id;
         copy.path = path;
-        copy.locked = false;
+        if layer.is_some() {
+            copy.locked = false;
+        }
         doc.shapes.push(copy);
+        // Foreign IDs are local to the bundle and may coincide with unrelated destination IDs.
         let at = match mode {
+            _ if layer.is_none() => None,
             PasteMode::InFront => doc
                 .layers
                 .get(target)
@@ -1910,8 +1967,14 @@ fn paste(engine: &mut Engine, mode: PasteMode, offset_mm: f64) -> Result<Effect,
         new_ids.push(id);
     }
     let mut group_ids = std::collections::BTreeMap::new();
+    // Even a destination using u64::MAX can accept a nested group. Allocate from
+    // the free IDs once so a saturated next_group_id cannot merge unrelated groups.
+    let occupied: BTreeSet<_> = doc.groups.iter().map(|group| group.id).collect();
+    let mut free = (1..=u64::MAX).filter(|id| !occupied.contains(id));
     for group in &clip.groups {
-        let id = doc.next_group_id().saturating_add(group_ids.len() as u64);
+        let id = free
+            .next()
+            .ok_or_else(|| invalid("No free group IDs.".into()))?;
         group_ids.insert(group.id, id);
     }
     for group in &clip.groups {
@@ -1928,6 +1991,17 @@ fn paste(engine: &mut Engine, mode: PasteMode, offset_mm: f64) -> Result<Effect,
             name: group.name.clone(),
             children,
         });
+    }
+    let mut last_image = None;
+    for mut image in clip.images {
+        image.x_mm += offset;
+        image.y_mm += offset;
+        last_image = Some(doc.push_image(image).map_err(|e| invalid(e.to_string()))?);
+    }
+    if new_ids.is_empty()
+        && let Some(id) = last_image
+    {
+        return Ok(Effect::ImageAdded { id });
     }
     Ok(Effect::ShapesAdded { ids: new_ids })
 }

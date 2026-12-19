@@ -81,6 +81,7 @@ mod i18n;
 mod launch_profile;
 mod measure_tool;
 mod nightly_session;
+mod objects;
 mod operation_actions;
 mod operation_popovers;
 mod operations_panel;
@@ -1551,8 +1552,11 @@ fn main() -> Result<(), String> {
         app_id,
         options,
         Box::new(move |cc| {
-            framework::install(&cc.egui_ctx, install_frame)?;
+            framework::install(cc, install_frame)?;
             let mut app = app.with_egui(cc);
+            app.object_clipboard = Some(craft_ui::runtime::commands::ClipboardHandle::of(
+                &cc.egui_ctx,
+            ));
             app.native_menu = menus::native::State::install(&app, &cc.egui_ctx);
             Ok(Box::new(app))
         }),
@@ -1791,6 +1795,7 @@ pub struct StencilApp {
     pub recent_files: Vec<String>,
     pub mat: stencilcraft_machine::Mat,
     pub selected_shape: Option<u64>,
+    object_clipboard: Option<craft_ui::runtime::commands::ClipboardHandle>,
     pub selected_shapes: Vec<u64>,
     pub selected_layer: Option<usize>,
     /// Which geometry-tree groups are expanded (group ids plus the Unassigned sentinel).
@@ -2225,6 +2230,7 @@ impl StencilApp {
             recent_files: open_path.iter().cloned().collect(),
             mat: stencilcraft_machine::Mat::CameoPro24x24,
             selected_shape: None,
+            object_clipboard: None,
             selected_shapes: Vec::new(),
             selected_layer: Some(0),
             open_geo_groups: Default::default(),
@@ -3104,18 +3110,17 @@ impl StencilApp {
         }
     }
 
-    /// The desktop backend turns Cmd/Ctrl+X, C and V into clipboard events rather than key
-    /// presses, and sends Paste only when the system clipboard holds text. Copy and Cut put the
-    /// selection there as SVG (so it also pastes into other apps, and Paste always arrives);
-    /// Paste pastes the in-app clipboard, in place when Shift is held. Returns whether a
-    /// clipboard event was handled.
+    /// The desktop backend routes clipboard commands separately from key presses.
     fn handle_clipboard_events(&mut self, ctx: &egui::Context) -> bool {
         if crate::framework::editing_text(ctx) || self.send_mode {
             return false;
         }
         let (cut, copy, paste) = framework::clipboard_commands(ctx);
-        if (cut || copy) && !self.selected_shapes.is_empty() {
-            if let Some(svg) = self.selection_svg() {
+        if (cut || copy) && (!self.selected_shapes.is_empty() || self.selected_image.is_some()) {
+            if self.object_clipboard.is_none()
+                && !self.selected_shapes.is_empty()
+                && let Some(svg) = self.selection_svg()
+            {
                 use craft_ui::runtime::commands::{ClipItem, ClipboardHandle};
                 ClipboardHandle::of(ctx).put(&[ClipItem::Text(svg.into())]);
             }
@@ -3144,6 +3149,17 @@ impl StencilApp {
         for layer in &mut doc.layers {
             layer.members.retain(|id| self.selected_shapes.contains(id));
         }
+        for shape in &mut doc.shapes {
+            if !shape.production.hidden_contours.is_empty() {
+                shape.path = shape.cut_path().into_owned();
+                shape.production.hidden_contours.clear();
+            }
+        }
+        doc.images.clear();
+        for op in &mut doc.operations {
+            op.members.retain(|id| self.selected_shapes.contains(id));
+        }
+        doc.groups = doc.pruned_groups();
         let bytes = stencilcraft_import::write_document(&doc, "svg", 300.0).ok()?;
         String::from_utf8(bytes).ok()
     }
@@ -3214,28 +3230,6 @@ impl StencilApp {
         self.status = "ungrouped".to_string();
     }
 
-    pub fn clipboard_copy(&mut self) {
-        if self.selected_shapes.is_empty() {
-            return;
-        }
-        self.run_command(Command::Document(DocumentCommand::ClipboardCopy {
-            ids: self.selected_shapes.clone(),
-        }));
-        self.status = "copied".to_string();
-    }
-
-    pub fn clipboard_cut(&mut self) {
-        if self.selected_shapes.is_empty() {
-            return;
-        }
-        self.run_command(Command::Document(DocumentCommand::ClipboardCut {
-            ids: self.selected_shapes.clone(),
-        }));
-        self.retain_valid_selection();
-    }
-
-    /// Paste: Silhouette puts the copy 80 screen pixels down and to the right; Paste in Front
-    /// puts it exactly on top of the original, Paste in Place at the same spot on top.
     /// Selected shapes that are live text.
     pub fn selected_text_ids(&self) -> impl Iterator<Item = u64> + '_ {
         self.selected_shapes.iter().copied().filter(|id| {
@@ -3280,14 +3274,6 @@ impl StencilApp {
         if let Some(&id) = next {
             self.set_selection([id]);
         }
-    }
-
-    pub fn clipboard_paste(&mut self, mode: stencilcraft_engine::document::PasteMode) {
-        let offset_mm = 80.0 * self.screen_px_mm();
-        self.select_added(Command::Document(DocumentCommand::ClipboardPaste {
-            mode,
-            offset_mm,
-        }));
     }
 
     /// Arrow keys move the selection by screen pixels, so the step suits the zoom (Silhouette:

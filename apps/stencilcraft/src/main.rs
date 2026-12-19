@@ -3150,23 +3150,45 @@ impl StencilApp {
 
     /// The selected shapes as an SVG document, for the system clipboard.
     fn selection_svg(&self) -> Option<String> {
-        let mut doc = self.engine.doc.clone();
-        doc.shapes
-            .retain(|shape| self.selected_shapes.contains(&shape.id));
-        for layer in &mut doc.layers {
-            layer.members.retain(|id| self.selected_shapes.contains(id));
-        }
-        for shape in &mut doc.shapes {
-            if !shape.production.hidden_contours.is_empty() {
-                shape.path = shape.cut_path().into_owned();
-                shape.production.hidden_contours.clear();
+        // Production passes can omit a shape or run it more than once.
+        // Give the SVG writer a single temporary pass in artwork order.
+        let source = &self.engine.doc;
+        let mut doc = stencilcraft_doc::Document {
+            board: source.board.clone(),
+            next_shape_id: source.next_shape_id,
+            ..Default::default()
+        };
+        let selected: std::collections::BTreeSet<_> =
+            self.selected_shapes.iter().copied().collect();
+        for shape in source
+            .shapes()
+            .filter(|s| selected.contains(&s.id) && !s.hidden)
+        {
+            let path = shape.cut_path();
+            if path.segments().next().is_none() {
+                continue;
             }
+            let mut copy = shape.clone();
+            copy.path = path.into_owned();
+            copy.production.hidden_contours.clear();
+            doc.shapes.push(copy);
         }
-        doc.images.clear();
-        for op in &mut doc.operations {
-            op.members.retain(|id| self.selected_shapes.contains(id));
+        if doc.shapes.is_empty() {
+            return None;
         }
-        doc.groups = doc.pruned_groups();
+        let members: Vec<_> = doc.shapes().map(|shape| shape.id).collect();
+        doc.layers.first_mut()?.members.clone_from(&members);
+        doc.operations.push(stencilcraft_doc::Operation {
+            id: 1,
+            name: "Selection".into(),
+            kind: stencilcraft_doc::OperationKind::Cut,
+            settings: Default::default(),
+            color: None,
+            visible: true,
+            locked: false,
+            members,
+            icon: None,
+        });
         let bytes = stencilcraft_import::write_document(&doc, "svg", 300.0).ok()?;
         String::from_utf8(bytes).ok()
     }

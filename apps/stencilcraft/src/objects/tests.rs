@@ -315,3 +315,50 @@ fn text_and_modal_clipboard_commands_never_replay_on_the_canvas() {
     app.handle_keyboard_shortcuts(&ctx);
     assert_eq!(app.engine.doc.shape_count(), 1);
 }
+
+#[test]
+fn svg_contains_each_selected_shape_once_even_without_an_operation() {
+    let mut app = sample();
+    let host = handle(&mut app);
+    app.engine.doc.operations.clear();
+    app.clipboard_copy();
+    let svg = host.read_text().unwrap().unwrap();
+    assert_eq!(svg.matches("<path").count(), 1, "{svg}");
+    assert!(app.engine.doc.operations.is_empty());
+}
+
+#[test]
+fn empty_contours_are_pruned_only_from_the_portable_selection() {
+    let mut app = sample();
+    let host = handle(&mut app);
+    app.run_command(Command::ShapeAddRect {
+        x: 70.,
+        y: 5.,
+        width: 8.,
+        height: 4.,
+    });
+    app.engine
+        .doc
+        .get_shape_mut(2)
+        .unwrap()
+        .production
+        .hidden_contours
+        .push(0);
+    app.set_selection([2]);
+    app.clipboard_cut();
+    assert_eq!(app.engine.doc.shape_count(), 2);
+    assert!(host.own_copy::<Clip>().is_none());
+    app.set_selection([1, 2]);
+    app.group_selection();
+    app.clipboard_copy();
+    let data = host.read(&[craft_objects::MIME]).unwrap().unwrap().data;
+    let (portable, _) = read::decode(&data).unwrap();
+    assert_eq!(portable.shapes().count(), 1);
+    assert_eq!(
+        host.read_text().unwrap().unwrap().matches("<path").count(),
+        1
+    );
+    let native = host.own_copy::<Clip>().unwrap();
+    assert_eq!(native.shapes().count(), 2);
+    assert_eq!(native.groups().len(), 1);
+}

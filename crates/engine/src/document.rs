@@ -550,7 +550,9 @@ pub struct EditorState {
 
 #[derive(Debug, Clone)]
 pub struct Clip {
-    /// Native copies remember the layer. Foreign artwork gets a destination at paste time.
+    /// Shape IDs and layer indices are meaningful only in the engine that copied them.
+    source_engine: Option<u64>,
+    /// Keep the original layer for a cut whose shape is no longer in the document.
     shapes: Vec<(Option<usize>, stencilcraft_doc::Shape)>,
     /// Groups wholly inside the copied shapes.
     groups: Vec<Group>,
@@ -582,6 +584,7 @@ impl Clip {
             ));
         }
         Ok(Self {
+            source_engine: None,
             shapes: doc.shapes.into_iter().map(|s| (None, s)).collect(),
             groups: doc.groups,
             images: doc.images,
@@ -592,7 +595,7 @@ impl Clip {
 impl Engine {
     /// A native clipboard snapshot preserves editable text and production settings.
     pub fn clipboard_snapshot(&self, ids: &[u64]) -> Result<Clip, EngineError> {
-        snapshot(&self.doc, ids, "clipboard.copy")
+        snapshot(self, ids, "clipboard.copy")
     }
 
     pub fn use_clipboard(&mut self, clip: Clip) {
@@ -1840,17 +1843,14 @@ fn guide_mut<'a>(
 
 /// Copies shapes to the clipboard; returns how many.
 fn copy(engine: &mut Engine, ids: &[u64], command: &str) -> Result<usize, EngineError> {
-    let clip = snapshot(&engine.doc, ids, command)?;
+    let clip = snapshot(engine, ids, command)?;
     let count = clip.shapes.len();
     engine.use_clipboard(clip);
     Ok(count)
 }
 
-fn snapshot(
-    doc: &stencilcraft_doc::Document,
-    ids: &[u64],
-    command: &str,
-) -> Result<Clip, EngineError> {
+fn snapshot(engine: &Engine, ids: &[u64], command: &str) -> Result<Clip, EngineError> {
+    let doc = &engine.doc;
     let ids = unique_ids(ids, command)?;
     if ids.len() > MAX_CLIPBOARD_SHAPES {
         return Err(invalid(format!(
@@ -1893,6 +1893,7 @@ fn snapshot(
         })
         .collect();
     Ok(Clip {
+        source_engine: Some(engine.instance_id()),
         shapes,
         groups,
         images: Vec::new(),
@@ -1909,12 +1910,21 @@ fn paste(engine: &mut Engine, mode: PasteMode, offset_mm: f64) -> Result<Effect,
         PasteMode::InPlace | PasteMode::InFront | PasteMode::InBack => 0.0,
     };
     let shift = Affine::translate((offset, offset));
+    let same_document = clip.source_engine == Some(engine.instance_id());
     let doc = &mut engine.doc;
     let mut new_ids = Vec::with_capacity(clip.shapes.len());
     let mut remap = std::collections::BTreeMap::new();
     for (layer, shape) in &clip.shapes {
-        let target = layer
-            .filter(|&index| doc.layers.get(index).is_some_and(|l| !l.locked))
+        let source_layer = if same_document {
+            doc.layer_of_shape(shape.id).or(*layer).filter(|&index| {
+                doc.layers
+                    .get(index)
+                    .is_some_and(|l| l.visible && l.takes_new_shapes())
+            })
+        } else {
+            None
+        };
+        let target = source_layer
             .or_else(|| doc.layers.iter().rposition(|l| l.takes_new_shapes()))
             .ok_or_else(|| invalid(format!("{NAME}: no unlocked layer to paste into")))?;
         let id = doc.next_shape_id;
@@ -1930,9 +1940,9 @@ fn paste(engine: &mut Engine, mode: PasteMode, offset_mm: f64) -> Result<Effect,
             copy.locked = false;
         }
         doc.shapes.push(copy);
-        // Foreign IDs are local to the bundle and may coincide with unrelated destination IDs.
+        // Another tab can have an unrelated shape with exactly the same ID.
         let at = match mode {
-            _ if layer.is_none() => None,
+            _ if source_layer.is_none() => None,
             PasteMode::InFront => doc
                 .layers
                 .get(target)
@@ -3432,6 +3442,59 @@ mod tests {
             }))
             .is_err()
         );
+    }
+
+    #[test]
+    fn native_paste_in_another_document_keeps_text_but_ignores_the_source_layer() {
+        let mut source = three();
+        source.doc.get_shape_mut(1).unwrap().text = Some(
+            serde_json::from_value(serde_json::json!({
+                "text": "Editable", "font": {"family": "Sans"}, "size": 12.0,
+                "x": 0.0, "y": 10.0
+            }))
+            .unwrap(),
+        );
+        let mut destination = three();
+        destination.doc.layers[0].visible = false;
+        destination
+            .doc
+            .layers
+            .push(stencilcraft_doc::Layer::new("Artwork"));
+        destination.use_clipboard(source.clipboard_snapshot(&[1]).unwrap());
+        let Effect::ShapesAdded { ids } = run(
+            &mut destination,
+            DocumentCommand::ClipboardPaste {
+                mode: PasteMode::InPlace,
+                offset_mm: 0.0,
+            },
+        ) else {
+            panic!("missing pasted text")
+        };
+        assert_eq!(destination.doc.layer_of_shape(ids[0]), Some(1));
+        let pasted = destination.doc.get_shape(ids[0]).unwrap();
+        assert_eq!(pasted.text.as_ref().unwrap().text, "Editable");
+    }
+
+    #[test]
+    fn only_the_source_document_stacks_a_native_paste_against_the_original() {
+        for (mode, expected) in [
+            (PasteMode::InFront, vec![1, 4, 2, 3]),
+            (PasteMode::InBack, vec![4, 1, 2, 3]),
+        ] {
+            let mut source = three();
+            let mut other = three();
+            let clip = source.clipboard_snapshot(&[1]).unwrap();
+            let paste = DocumentCommand::ClipboardPaste {
+                mode,
+                offset_mm: 0.0,
+            };
+            other.use_clipboard(clip.clone());
+            run(&mut other, paste.clone());
+            assert_eq!(order(&other), vec![1, 2, 3, 4]);
+            source.use_clipboard(clip);
+            run(&mut source, paste);
+            assert_eq!(order(&source), expected);
+        }
     }
 
     #[test]

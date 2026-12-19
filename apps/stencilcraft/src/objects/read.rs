@@ -101,7 +101,9 @@ impl Reader<'_> {
         let mut shape = self.doc.push_shape(0, curve).map_err(|e| e.to_string())?;
         shape.locked = locked;
         let style = &mut shape.production;
-        self.simplified |= path.fills.len() > 1 || path.strokes.len() > 1;
+        self.simplified |= path.fill_rule != co::FillRule::EvenOdd
+            || path.fills.len() > 1
+            || path.strokes.len() > 1;
         match path.fills.last() {
             Some(co::Paint::Solid(s)) => style.fill_color = self.solid(s),
             Some(co::Paint::Gradient(g)) => {
@@ -113,6 +115,10 @@ impl Reader<'_> {
                 {
                     self.simplified |= g.shape != co::GradientShape::Linear
                         || g.stops.len() != 2
+                        || first.offset != 0.
+                        || last.offset != 1.
+                        || first.midpoint != 0.5
+                        || last.midpoint != 0.5
                         || first.opacity != 1.
                         || last.opacity != 1.;
                     style.fill_gradient = Some(Box::new(FillGradient {
@@ -128,7 +134,12 @@ impl Reader<'_> {
             _ => self.simplified = true,
         }
         if let Some(stroke) = path.strokes.last() {
-            self.simplified |= !stroke.dash.is_empty() || stroke.arrowheads != Default::default();
+            self.simplified |= stroke.cap != co::Cap::Butt
+                || stroke.join != co::Join::Miter
+                || stroke.align != co::Align::Centre
+                || stroke.miter != 4.0
+                || !stroke.dash.is_empty()
+                || stroke.arrowheads != Default::default();
             if let co::Paint::Solid(s) = &stroke.paint {
                 style.line_color = self.solid(s);
                 let width = stroke.width * xf.determinant().abs().sqrt();
@@ -220,4 +231,89 @@ fn representable(xf: Affine) -> bool {
     xf.is_finite()
         && xf.determinant() > 0.
         && (a * c + b * d).abs() <= 1e-7 * a.hypot(b) * c.hypot(d)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use craft_objects::{bundle, fixtures};
+
+    fn paste_path(style: impl FnOnce(&mut co::Path)) -> (Clip, bool) {
+        let mut payload = fixtures::minimal();
+        let co::NodeKind::Path(path) = &mut payload.nodes[0].kind else {
+            panic!("expected a fixture path")
+        };
+        path.fill_rule = co::FillRule::EvenOdd;
+        style(path);
+        decode(&bundle::encode(&payload, &limits()).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn reports_a_nonzero_fill_rule_but_preserves_the_fill_colour() {
+        assert!(!paste_path(|_| {}).1);
+        let (clip, loss) = paste_path(|path| path.fill_rule = co::FillRule::NonZero);
+        assert!(loss);
+        let shape = clip.shapes().next().unwrap();
+        assert_eq!(shape.production.fill_color.as_deref(), Some("#4080bf"));
+    }
+
+    #[test]
+    fn reports_nonstandard_gradient_stops_but_keeps_the_endpoint_colours() {
+        for (start, end, midpoint, last_midpoint, expected_loss) in [
+            (0., 1., 0.5, 0.5, false),
+            (0.25, 1., 0.5, 0.5, true),
+            (0., 0.75, 0.5, 0.5, true),
+            (0., 1., 0.3, 0.5, true),
+            (0., 1., 0.5, 0.7, true),
+        ] {
+            let (clip, loss) = paste_path(|path| {
+                let mut last = co::Stop {
+                    offset: end,
+                    midpoint: last_midpoint,
+                    ..Default::default()
+                };
+                last.colour.components = vec![1., 0., 0.];
+                path.fills = vec![co::Paint::Gradient(co::Gradient {
+                    stops: vec![
+                        co::Stop {
+                            offset: start,
+                            midpoint,
+                            ..Default::default()
+                        },
+                        last,
+                    ],
+                    start: (0., 25.).into(),
+                    end: (100., 25.).into(),
+                    ..Default::default()
+                })];
+            });
+            assert_eq!(loss, expected_loss);
+            let shape = clip.shapes().next().unwrap();
+            let gradient = shape.production.fill_gradient.as_ref().unwrap();
+            assert_eq!(gradient.from, "#000000");
+            assert_eq!(gradient.to, "#ff0000");
+        }
+    }
+
+    #[test]
+    fn reports_dropped_caps_and_joins_but_keeps_the_stroke() {
+        for (cap, join, align, expected_loss) in [
+            (co::Cap::Butt, co::Join::Miter, co::Align::Centre, false),
+            (co::Cap::Round, co::Join::Miter, co::Align::Centre, true),
+            (co::Cap::Butt, co::Join::Bevel, co::Align::Centre, true),
+            (co::Cap::Butt, co::Join::Miter, co::Align::Inside, true),
+        ] {
+            let (clip, loss) = paste_path(|path| {
+                let mut stroke = co::Stroke::new(path.fills.remove(0), PT_PER_MM);
+                stroke.cap = cap;
+                stroke.join = join;
+                stroke.align = align;
+                path.strokes.push(stroke);
+            });
+            assert_eq!(loss, expected_loss);
+            let shape = clip.shapes().next().unwrap();
+            assert_eq!(shape.production.line_color.as_deref(), Some("#4080bf"));
+            assert!((shape.production.stroke_width_mm.unwrap() - 1.).abs() < 1e-8);
+        }
+    }
 }

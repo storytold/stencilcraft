@@ -88,14 +88,16 @@ pub(super) fn encode(clip: &Clip) -> Result<Vec<u8>, String> {
         let key = GroupChild::Shape(shape.id);
         let visible = shape.cut_path();
         if visible.segments().next().is_none() {
-            return Err(t("Cannot copy a shape without visible contours."));
+            // Resolved but omitted. Parent groups can still be assembled.
+            nodes.insert(key, None);
+            continue;
         }
         let rect = visible.bounding_box();
         let mut node = co::Node::new(id(), co::NodeKind::Path(path(shape, visible.into_owned())));
         node.visible = !shape.hidden;
         node.locked = shape.locked;
         bounds = Some(bounds.map_or(rect, |b| b.union(rect)));
-        nodes.insert(key, node);
+        nodes.insert(key, Some(node));
         roots.push(key);
     }
     // Resolve child groups first without assuming their storage order or recursing on untrusted data.
@@ -112,8 +114,12 @@ pub(super) fn encode(clip: &Clip) -> Result<Vec<u8>, String> {
             let children = group
                 .children
                 .iter()
-                .filter_map(|child| nodes.remove(child))
-                .collect();
+                .filter_map(|child| nodes.remove(child).flatten())
+                .collect::<Vec<_>>();
+            if children.is_empty() {
+                nodes.insert(key, None);
+                return false;
+            }
             let mut node = co::Node::new(
                 id(),
                 co::NodeKind::Group(co::Group {
@@ -122,7 +128,7 @@ pub(super) fn encode(clip: &Clip) -> Result<Vec<u8>, String> {
                 }),
             );
             node.name.clone_from(&group.name);
-            nodes.insert(key, node);
+            nodes.insert(key, Some(node));
             false
         });
     }
@@ -142,7 +148,7 @@ pub(super) fn encode(clip: &Clip) -> Result<Vec<u8>, String> {
         while let Some(parent) = parents.get(&key) {
             key = *parent;
         }
-        if let Some(node) = nodes.remove(&key) {
+        if let Some(Some(node)) = nodes.remove(&key) {
             payload.nodes.push(node);
         }
     }
@@ -170,6 +176,9 @@ pub(super) fn encode(clip: &Clip) -> Result<Vec<u8>, String> {
             }));
         }
         payload.nodes.push(node);
+    }
+    if payload.nodes.is_empty() {
+        return Err(t("Cannot copy a shape without visible contours."));
     }
     payload.bounds = bounds.map(|r| Affine::scale(PT_PER_MM).transform_rect_bbox(r));
     craft_objects::bundle::encode(&payload, &limits()).map_err(|e| e.to_string())

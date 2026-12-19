@@ -1795,6 +1795,7 @@ pub struct StencilApp {
     pub recent_files: Vec<String>,
     pub mat: stencilcraft_machine::Mat,
     pub selected_shape: Option<u64>,
+    pending_clipboard: framework::ClipboardCommands,
     object_clipboard: Option<craft_ui::runtime::commands::ClipboardHandle>,
     pub selected_shapes: Vec<u64>,
     pub selected_layer: Option<usize>,
@@ -2230,6 +2231,7 @@ impl StencilApp {
             recent_files: open_path.iter().cloned().collect(),
             mat: stencilcraft_machine::Mat::CameoPro24x24,
             selected_shape: None,
+            pending_clipboard: Default::default(),
             object_clipboard: None,
             selected_shapes: Vec::new(),
             selected_layer: Some(0),
@@ -3111,11 +3113,16 @@ impl StencilApp {
     }
 
     /// The desktop backend routes clipboard commands separately from key presses.
-    fn handle_clipboard_events(&mut self, ctx: &egui::Context) -> bool {
-        if crate::framework::editing_text(ctx) || self.send_mode {
+    fn handle_clipboard_events(
+        &mut self,
+        ctx: &egui::Context,
+        mut commands: framework::ClipboardCommands,
+    ) -> bool {
+        if !menus::native::canvas_editing(self, ctx) {
             return false;
         }
-        let (cut, copy, paste) = framework::clipboard_commands(ctx);
+        ctx.input_mut(|input| commands.take_from(&mut input.events));
+        let framework::ClipboardCommands { cut, copy, paste } = commands;
         if (cut || copy) && (!self.selected_shapes.is_empty() || self.selected_image.is_some()) {
             if self.object_clipboard.is_none()
                 && !self.selected_shapes.is_empty()
@@ -4038,6 +4045,7 @@ impl StencilApp {
     pub fn handle_keyboard_shortcuts(&mut self, ctx: &egui::Context) {
         stencilcraft_ui_egui::set_length_unit(self.prefs.length_unit);
         self.snap_suspended = craft_ui::runtime::pointer::mods(ctx).cmd;
+        let clipboard = std::mem::take(&mut self.pending_clipboard);
         // Let the top layer handle Escape and navigation before any canvas shortcut.
         if craft_ui::runtime::overlay::any_open(ctx, craft_ui::runtime::overlay::OpenFilter::Keys) {
             return;
@@ -4047,7 +4055,7 @@ impl StencilApp {
         if self.handle_distort_keys(ctx)
             || self.handle_spelling_key(ctx)
             || self.handle_click_draft_keys(ctx)
-            || self.handle_clipboard_events(ctx)
+            || self.handle_clipboard_events(ctx, clipboard)
         {
             return;
         }
@@ -8528,6 +8536,19 @@ impl eframe::App for StencilApp {
         if let Some(mut menu) = self.native_menu.take() {
             menu.poll(self, ctx, raw_input);
             self.native_menu = Some(menu);
+        }
+        // Some full-window passes consume clipboard events in the framework
+        // before the canvas sees them. Leave text edits and overlays in charge.
+        self.pending_clipboard = Default::default();
+        if self.object_clipboard.is_some()
+            && !raw_input.events.is_empty()
+            && menus::native::canvas_editing(self, ctx)
+            && !craft_ui::runtime::overlay::any_open(
+                ctx,
+                craft_ui::runtime::overlay::OpenFilter::Keys,
+            )
+        {
+            self.pending_clipboard.take_from(&mut raw_input.events);
         }
         if let Some(tool) = framework::before_input(ctx, self.theme) {
             self.active_tool = tool;

@@ -293,28 +293,27 @@ pub(crate) fn press_origin(
         .or_else(|| ui.input(|input| input.pointer.press_origin()))
 }
 
-/// Take clipboard commands together so that a same-frame cut and paste retain
-/// the editor's cut-before-paste ordering.
-pub(crate) fn clipboard_commands(ctx: &egui::Context) -> (bool, bool, bool) {
-    ctx.input_mut(|input| {
-        let mut seen = (false, false, false);
-        input.events.retain(|event| match event {
-            egui::Event::Cut => {
-                seen.0 = true;
-                false
+/// The desktop backend substitutes clipboard events for key presses. Keep only
+/// the canvas commands across input routing, never the potentially large payload.
+#[derive(Default)]
+pub(crate) struct ClipboardCommands {
+    pub cut: bool,
+    pub copy: bool,
+    pub paste: bool,
+}
+
+impl ClipboardCommands {
+    pub fn take_from(&mut self, events: &mut Vec<egui::Event>) {
+        events.retain(|event| {
+            match event {
+                egui::Event::Cut => self.cut = true,
+                egui::Event::Copy => self.copy = true,
+                egui::Event::Paste(_) | egui::Event::PasteImage(_) => self.paste = true,
+                _ => return true,
             }
-            egui::Event::Copy => {
-                seen.1 = true;
-                false
-            }
-            egui::Event::Paste(_) | egui::Event::PasteImage(_) => {
-                seen.2 = true;
-                false
-            }
-            _ => true,
+            false
         });
-        seen
-    })
+    }
 }
 
 /// Text and key events for the on-canvas editor in arrival order.

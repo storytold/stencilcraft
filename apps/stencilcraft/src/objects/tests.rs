@@ -254,3 +254,64 @@ fn portable_copy_omits_hidden_contours_but_native_copy_keeps_them_editable() {
     assert!(original.path.bounding_box().x1 > 300.);
     assert_eq!(original.production.hidden_contours, [1]);
 }
+
+#[test]
+fn desktop_clipboard_events_reach_the_canvas_in_the_full_shell() {
+    use eframe::egui::Event;
+    let mut h = egui_kittest::Harness::builder()
+        .with_size([1400., 900.])
+        .with_context_setup(|ctx| {
+            crate::framework::install_test_clipboard(
+                ctx,
+                Clipboard::new(MemoryClipboard::default()),
+            )
+            .unwrap();
+        })
+        .build_eframe(|cc| {
+            let mut app = sample();
+            app.object_clipboard = Some(ClipboardHandle::of(&cc.egui_ctx));
+            app
+        });
+    h.run_steps(8);
+    h.event(Event::Copy);
+    h.run_steps(3);
+    let host = h.state().object_clipboard.as_ref().unwrap();
+    assert!(host.read(&[craft_objects::MIME]).unwrap().is_some());
+    h.event(Event::Paste(String::new()));
+    h.run_steps(3);
+    assert_eq!(h.state().engine.doc.shape_count(), 2);
+    h.event(Event::Cut);
+    h.run_steps(3);
+    assert_eq!(h.state().engine.doc.shape_count(), 1);
+    assert!(h.state_mut().engine.undo());
+    assert_eq!(h.state().engine.doc.shape_count(), 2);
+}
+
+#[test]
+fn text_and_modal_clipboard_commands_never_replay_on_the_canvas() {
+    use eframe::{App as _, egui};
+    let ctx = egui::Context::default();
+    crate::framework::install_test_clipboard(&ctx, Clipboard::new(MemoryClipboard::default()))
+        .unwrap();
+    let mut app = sample();
+    app.object_clipboard = Some(ClipboardHandle::of(&ctx));
+    app.clipboard_copy();
+    let leave_for_editor = |app: &mut StencilApp| {
+        let mut input = egui::RawInput {
+            events: vec![egui::Event::Paste("letters".into()), egui::Event::Cut],
+            ..Default::default()
+        };
+        app.raw_input_hook(&ctx, &mut input);
+        assert!(
+            matches!(input.events.as_slice(), [egui::Event::Paste(text), egui::Event::Cut] if text == "letters")
+        );
+    };
+    app.new_doc.open = true;
+    leave_for_editor(&mut app);
+    app.new_doc.open = false;
+    app.begin_text_at(stencilcraft_geom::Point::new(5., 5.));
+    leave_for_editor(&mut app);
+    app.end_text_session();
+    app.handle_keyboard_shortcuts(&ctx);
+    assert_eq!(app.engine.doc.shape_count(), 1);
+}

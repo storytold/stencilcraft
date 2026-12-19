@@ -1917,9 +1917,7 @@ fn paste(engine: &mut Engine, mode: PasteMode, offset_mm: f64) -> Result<Effect,
     let eligible = |layer: &stencilcraft_doc::Layer| layer.visible && layer.takes_new_shapes();
     for (layer, shape) in &clip.shapes {
         let source_layer = if same_document {
-            doc.layer_of_shape(shape.id)
-                .or(*layer)
-                .filter(|&index| doc.layers.get(index).is_some_and(eligible))
+            layer.filter(|&index| doc.layers.get(index).is_some_and(eligible))
         } else {
             None
         };
@@ -1939,9 +1937,10 @@ fn paste(engine: &mut Engine, mode: PasteMode, offset_mm: f64) -> Result<Effect,
             copy.locked = false;
         }
         doc.shapes.push(copy);
-        // Another tab can have an unrelated shape with exactly the same ID.
+        // Undo can free an ID for a different shape, even within the same tab.
         let at = match mode {
-            _ if source_layer.is_none() => None,
+            PasteMode::InPlace | PasteMode::Offset => None,
+            _ if source_layer.is_none() || doc.get_shape(shape.id) != Some(shape) => None,
             PasteMode::InFront => doc
                 .layers
                 .get(target)
@@ -1960,7 +1959,6 @@ fn paste(engine: &mut Engine, mode: PasteMode, offset_mm: f64) -> Result<Effect,
                 .layers
                 .get(target)
                 .and_then(|l| l.members.iter().position(|m| *m == shape.id)),
-            PasteMode::InPlace | PasteMode::Offset => None,
         };
         match at {
             // Directly above the original, after copies already placed there.
@@ -3527,6 +3525,40 @@ mod tests {
         assert!(e.undo());
         run(&mut e, paste);
         assert_eq!(order(&e), vec![4, 1, 2, 3], "original anchor restored");
+    }
+
+    #[test]
+    fn reused_ids_do_not_redirect_a_paste_after_undo() {
+        for other_layer in [false, true] {
+            let mut e = three();
+            e.run(Command::ShapeAddRect {
+                x: 1.,
+                y: 1.,
+                width: 3.,
+                height: 4.,
+            })
+            .unwrap();
+            let clip = e.clipboard_snapshot(&[4]).unwrap();
+            assert!(e.undo());
+            if other_layer {
+                e.doc.layers.push(stencilcraft_doc::Layer::new("Other"));
+            }
+            let replacement = e
+                .doc
+                .push_shape(usize::from(other_layer), rect(60., 0., 5., 5.))
+                .unwrap();
+            assert_eq!(replacement.id, 4);
+            e.use_clipboard(clip);
+            run(
+                &mut e,
+                DocumentCommand::ClipboardPaste {
+                    mode: PasteMode::InBack,
+                    offset_mm: 0.,
+                },
+            );
+            assert_eq!(e.doc.layer_of_shape(5), Some(0));
+            assert_eq!(order(&e).last(), Some(&5));
+        }
     }
 
     #[test]

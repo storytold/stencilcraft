@@ -129,7 +129,8 @@ Operations of a colour not in the list, or with no colour, get the standard fill
   number. No table of that palette is included here, so block *n* names palette entry *n*
   (starting over after 64 blocks) and the colour the machine shows is not the operation's
   colour. The export report lists the blocks in sewing order with their operation names;
-  every export carries this warning.
+  every export carries this warning. After exporting multiple blocks, the desktop app
+  shows the full sewing order with the palette number for each operation.
 - **Hoop selection.** The hoop size is used only to refuse a design that cannot fit
   (100 × 100 mm by default; the desktop app takes the smaller of 100 × 100 and 130 × 180
   that fits). It is not stored: a version 1 file has no hoop field we write.

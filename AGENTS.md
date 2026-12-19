@@ -142,8 +142,9 @@ crates/
   kerf/             # contour offsetting (kerf compensation)
   tiling/           # oversized-artboard → sheet tiling with overlap
   svg/              # SVG import/export
-  dxf/              # DXF (R14 ASCII, LWPOLYLINE) export
-  gcode/            # Grbl-style G-code export
+  import/           # shared file import and export adapters, including DXF
+  gcode/            # per-operation G-code export policy and preview (writer: craft-gcode)
+  dispatch/         # tool and strategy dispatch for output, std only
   embroidery/       # PES embroidery export (running stitch, satin bands, fill stitches)
   engine/           # command model + undo/redo (serde-tagged commands)
   ui-egui/          # egui frontend: canvas painter, panels, theme tokens
@@ -158,6 +159,7 @@ apps/
     src/geometry_panel.rs     # Geometry panel
     src/operations_panel.rs   # Operations panel
     src/profiles_panel.rs     # Profiles panel
+    src/preview_panel.rs      # G-code preview panel and canvas overlay
     src/operation_popovers.rs # tag overflow, colour and settings popovers
     src/profile_popovers.rs   # profile colour and settings popovers
     src/ui_e2e.rs             # kittest harness (test-only)

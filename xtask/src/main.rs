@@ -46,6 +46,7 @@ fn main() -> Result<(), String> {
     };
     match task {
         "ci" => ci(),
+        "e2e" => e2e(),
         "layers" => layers(),
         "fmt" => cargo_ok(&["cargo", "fmt"]),
         "clippy" => clippy(),
@@ -78,6 +79,29 @@ fn ci() -> Result<(), String> {
     layers()?;
     println!("xtask ci: all gates passed");
     Ok(())
+}
+
+/// The weston end-to-end gate (docs/adr/0004): builds the app, then runs the `@weston` scenarios of
+/// `apps/stencilcraft/specs/weston` on a headless Weston. It is not part of `ci`, which needs no
+/// compositor; the e2e job of `.github/workflows/ci.yml` runs it. A machine without Weston fails
+/// (`E2E_REQUIRE=1`) instead of passing a gate that ran nothing.
+fn e2e() -> Result<(), String> {
+    let mut build = cargo()?;
+    build.args(["build", "-p", "stencilcraft"]);
+    run(build, "cargo build -p stencilcraft")?;
+    let mut test = cargo()?;
+    test.args([
+        "test",
+        "-p",
+        "stencilcraft-e2e",
+        "--test",
+        "weston",
+        "--",
+        "--nocapture",
+    ])
+    .env("E2E_WESTON", "1")
+    .env("E2E_REQUIRE", "1");
+    run(test, "cargo test -p stencilcraft-e2e --test weston")
 }
 
 fn clippy() -> Result<(), String> {
@@ -114,8 +138,8 @@ fn layers() -> Result<(), String> {
     let mut fails: Vec<String> = Vec::new();
     for manifest in [
         "crates/svg",
-        "crates/dxf",
         "crates/gcode",
+        "crates/dispatch",
         "crates/embroidery",
         "crates/tiling",
         "crates/layout",
@@ -127,6 +151,7 @@ fn layers() -> Result<(), String> {
         "crates/testkit",
         "crates/machine",
         "crates/generate",
+        "crates/scan",
         "crates/studio",
         "crates/raster",
         "crates/import",
@@ -144,7 +169,6 @@ fn layers() -> Result<(), String> {
         // Exports must not pull in the engine (keep them independent serializers).
         if [
             "crates/svg",
-            "crates/dxf",
             "crates/gcode",
             "crates/embroidery",
             "crates/pdf",
@@ -189,6 +213,9 @@ fn manifestation_has_ui_dep(manifest: &str, forbidden: &str) -> bool {
 fn help() {
     println!("cargo xtask — StencilCraft automation");
     println!("  ci      fmt --check + clippy + tests + layers");
+    println!(
+        "  e2e     real window on a headless Weston: the @weston Gherkin scenarios (needs weston)"
+    );
     println!("  layers  layering checks (nothing below ui-egui touches egui)");
     println!("  fmt     cargo fmt --all");
     println!("  clippy  cargo clippy --workspace --all-targets");

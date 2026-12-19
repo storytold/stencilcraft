@@ -4,8 +4,10 @@ use crate::{StencilApp, live_number, operations, panels};
 use craft_behavior::Selection;
 use craft_theme::{ControlSize, Srgba};
 use craft_ui::buttons::Button;
+use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Trigger};
 use craft_ui::display::Text;
+use craft_ui::layout_components::Row;
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::pickers::Select;
 use craft_ui::text::{NumberField, TextField};
@@ -72,7 +74,7 @@ pub(crate) fn colour_picker_body(
     }
 
     let mut clear = false;
-    ui.horizontal(|ui| {
+    Row::new().show(ui, |ui, _| {
         if clearable
             && Button::new("Clear colour")
                 .size(ControlSize::Sm)
@@ -87,6 +89,21 @@ pub(crate) fn colour_picker_body(
         .show(ui)
         .clicked();
     (clear, close)
+}
+
+/// Record an explicit Engrave strategy and seed its settings block, so a Fill or Raster
+/// choice exports sweep or raster output instead of the legacy trace fallback.
+fn choose_strategy(
+    settings: &mut stencilcraft_doc::OperationSettings,
+    strategy: stencilcraft_doc::Strategy,
+) {
+    settings.strategy = Some(strategy);
+    if strategy == stencilcraft_doc::Strategy::Raster && settings.raster.is_none() {
+        settings.raster = Some(Default::default());
+    }
+    if strategy == stencilcraft_doc::Strategy::Fill && settings.fill.is_none() {
+        settings.fill = Some(Default::default());
+    }
 }
 
 impl StencilApp {
@@ -214,11 +231,12 @@ impl StencilApp {
             .show(ui, |ui, _| {
                 let field = TextField::new("Operation name", Bind::bound(&mut text))
                     .id_salt("operation-rename-name")
+                    .submits()
                     .show(ui);
-                if field.response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                if field.submitted {
                     commit = true;
                 }
-                ui.horizontal(|ui| {
+                Row::new().show(ui, |ui, _| {
                     if Button::new("Rename")
                         .size(ControlSize::Sm)
                         .show(ui)
@@ -273,6 +291,17 @@ impl StencilApp {
         };
         let mut open = self.op_settings_open;
 
+        if self
+            .op_settings_engine
+            .is_some_and(|engine| engine != self.engine.instance_id())
+        {
+            // A draft from the previous document must not touch a same-numbered operation.
+            self.op_settings = None;
+            self.op_settings_open = false;
+            self.op_settings_engine = None;
+            return;
+        }
+
         let mut close = false;
         let mut kind = op.kind;
         let mut settings = op.settings.clone();
@@ -281,6 +310,7 @@ impl StencilApp {
                 .iter()
                 .map(|preset| Entry::new(preset.kind(), preset.label()))
                 .collect();
+        let mut strategy = op.effective_strategy();
         // The embroidery fill of operations of this colour, from the preferences.
         let stored = op
             .color
@@ -313,11 +343,24 @@ impl StencilApp {
             .opened_by(&anchor)
             .show(ui, |ui, _| {
                 let _ = Select::new("Kind", Bind::bound(&mut kind), &kind_entries).show(ui);
+                if kind == stencilcraft_doc::OperationKind::Engrave {
+                    let entries = [
+                        Entry::new(stencilcraft_doc::Strategy::Fill, "Fill"),
+                        Entry::new(stencilcraft_doc::Strategy::Raster, "Raster"),
+                    ];
+                    let before = strategy;
+                    let _ = Select::new("Strategy", Bind::bound(&mut strategy), &entries).show(ui);
+                    if strategy != before {
+                        choose_strategy(&mut settings, strategy);
+                    }
+                }
+                strategy_parameters(ui, &mut settings, op.kind);
                 let number = |ui: &mut egui::Ui,
                               label: &str,
                               value: &mut f64,
                               range: std::ops::RangeInclusive<f64>,
-                              unit: &str| {
+                              unit: &str|
+                 -> bool {
                     let _ = Text::new(label.to_owned()).show(ui);
                     let (shown, range, unit, per) = panels::in_display(*value, range, unit);
                     let edit = NumberField::new(label.to_owned(), Bind::given(Some(shown)))
@@ -328,19 +371,26 @@ impl StencilApp {
                         .show(ui);
                     if let Some(v) = live_number(&edit.events) {
                         *value = v / per;
+                        true
+                    } else {
+                        false
                     }
                 };
-                ui.horizontal(|ui| number(ui, "Power", &mut settings.power, 0.0..=100.0, "{n}%"));
-                ui.horizontal(|ui| {
+                Row::new().show(ui, |ui, _| {
+                    number(ui, "Power", &mut settings.power, 0.0..=100.0, "{n}%")
+                });
+                let _ =
+                    Text::new("For G-code, 0% power and 1 pass use the export defaults.").show(ui);
+                Row::new().show(ui, |ui, _| {
                     number(
                         ui,
                         "Speed",
                         &mut settings.speed_mm_per_min,
                         0.0..=100_000.0,
                         "{n} mm/min",
-                    )
+                    );
                 });
-                ui.horizontal(|ui| {
+                Row::new().show(ui, |ui, _| {
                     let _ = Text::new("Passes").show(ui);
                     let mut passes = settings.passes as f64;
                     let edit = NumberField::new("Passes", Bind::given(Some(passes)))
@@ -352,7 +402,7 @@ impl StencilApp {
                         settings.passes = passes.round().max(1.0) as u32;
                     }
                 });
-                ui.horizontal(|ui| {
+                Row::new().show(ui, |ui, _| {
                     number(
                         ui,
                         "Focus",
@@ -361,7 +411,15 @@ impl StencilApp {
                         "{n} mm",
                     )
                 });
-                ui.horizontal(|ui| number(ui, "Kerf", &mut settings.kerf_mm, 0.0..=10.0, "{n} mm"));
+                // Kerf offsets a contour; a Fill or Raster pass has none to offset.
+                if !matches!(
+                    strategy,
+                    stencilcraft_doc::Strategy::Fill | stencilcraft_doc::Strategy::Raster
+                ) {
+                    Row::new().show(ui, |ui, _| {
+                        number(ui, "Kerf", &mut settings.kerf_mm, 0.0..=10.0, "{n} mm")
+                    });
+                }
                 // How the embroidery export fills this operation's shapes. It goes by the
                 // operation's colour, so the popover says that others share it.
                 let _ = Select::new(
@@ -376,7 +434,7 @@ impl StencilApp {
                     } else {
                         "Row spacing"
                     };
-                    ui.horizontal(|ui| {
+                    Row::new().show(ui, |ui, _| {
                         number(
                             ui,
                             spacing_label,
@@ -385,7 +443,7 @@ impl StencilApp {
                             "{n} mm",
                         )
                     });
-                    ui.horizontal(|ui| {
+                    Row::new().show(ui, |ui, _| {
                         number(ui, "Fill angle", &mut fill_angle, -360.0..=360.0, "{n}°")
                     });
                 }
@@ -408,9 +466,12 @@ impl StencilApp {
             self.set_operation_kind(id, kind);
         }
         if settings != op.settings {
+            // All members survive a strategy change. A rejected edit is a settings
+            // error, which run_command reports in the status bar.
             self.run_command(Command::Document(DocumentCommand::OperationSetSettings {
                 id,
                 settings,
+                drop_incompatible_members: false,
             }));
         }
         // Another stitch starts from its own spacing: the ranges differ.
@@ -562,5 +623,165 @@ impl StencilApp {
         }));
         self.color_popup_dirty = false;
         self.color_popup_engine = None;
+    }
+}
+
+/// The strategy's own parameters for `settings`, drawn the same way in the operation popover
+/// and the profile modal. Returns whether a field changed. Fill and Raster are the only
+/// strategies a kind carries as an override, so the kind decides when they show.
+pub(crate) fn strategy_parameters(
+    ui: &mut egui::Ui,
+    settings: &mut stencilcraft_doc::OperationSettings,
+    kind: stencilcraft_doc::OperationKind,
+) -> bool {
+    let strategy = settings.strategy.unwrap_or_else(|| kind.strategy());
+    let mut changed = false;
+    let number = |ui: &mut egui::Ui,
+                  label: &str,
+                  value: &mut f64,
+                  range: std::ops::RangeInclusive<f64>,
+                  unit: &str|
+     -> bool {
+        let _ = Text::new(label.to_owned()).show(ui);
+        let (shown, range, unit, per) = panels::in_display(*value, range, unit);
+        let edit = NumberField::new(label.to_owned(), Bind::given(Some(shown)))
+            .id_salt(label.to_owned())
+            .range(range)
+            .max_decimals(3)
+            .unit(panels::unit_text(unit))
+            .show(ui);
+        if let Some(v) = live_number(&edit.events) {
+            *value = v / per;
+            true
+        } else {
+            false
+        }
+    };
+    let mut fill = settings.fill.clone().unwrap_or_default();
+    let mut fill_touched = false;
+    if strategy == stencilcraft_doc::Strategy::Fill
+        && kind == stencilcraft_doc::OperationKind::Engrave
+    {
+        fill_touched |= Row::new()
+            .show(ui, |ui, _| {
+                number(
+                    ui,
+                    "Line interval",
+                    &mut fill.line_interval_mm,
+                    0.01..=10.0,
+                    "{n} mm",
+                )
+            })
+            .inner
+            .unwrap_or(false);
+        fill_touched |= Row::new()
+            .show(ui, |ui, _| {
+                number(ui, "Angle", &mut fill.angle_deg, -360.0..=360.0, "{n}°")
+            })
+            .inner
+            .unwrap_or(false);
+        fill_touched |= Row::new()
+            .show(ui, |ui, _| {
+                number(ui, "Overscan", &mut fill.overscan_mm, 0.0..=50.0, "{n} mm")
+            })
+            .inner
+            .unwrap_or(false);
+        fill_touched |= Row::new()
+            .show(ui, |ui, _| {
+                number(
+                    ui,
+                    "Flatten tolerance",
+                    &mut fill.flatten_tolerance_mm,
+                    0.001..=1.0,
+                    "{n} mm",
+                )
+            })
+            .inner
+            .unwrap_or(false);
+        let serpentine = fill.bidirectional;
+        let _ = Checkbox::new(Bind::bound(&mut fill.bidirectional))
+            .label("Serpentine")
+            .id_salt("fill-serpentine")
+            .show(ui);
+        fill_touched |= fill.bidirectional != serpentine;
+        let cross = fill.cross_hatch;
+        let _ = Checkbox::new(Bind::bound(&mut fill.cross_hatch))
+            .label("Cross hatch")
+            .id_salt("fill-cross-hatch")
+            .show(ui);
+        fill_touched |= fill.cross_hatch != cross;
+    }
+    if fill_touched {
+        settings.fill = Some(fill);
+        changed = true;
+    }
+    let mut raster = settings.raster.clone().unwrap_or_default();
+    let mut raster_touched = false;
+    if strategy == stencilcraft_doc::Strategy::Raster
+        && kind == stencilcraft_doc::OperationKind::Engrave
+    {
+        raster_touched |= Row::new()
+            .show(ui, |ui, _| {
+                number(
+                    ui,
+                    "Line interval",
+                    &mut raster.line_interval_mm,
+                    0.01..=10.0,
+                    "{n} mm",
+                )
+            })
+            .inner
+            .unwrap_or(false);
+        raster_touched |= Row::new()
+            .show(ui, |ui, _| {
+                number(
+                    ui,
+                    "Overscan",
+                    &mut raster.overscan_mm,
+                    0.0..=50.0,
+                    "{n} mm",
+                )
+            })
+            .inner
+            .unwrap_or(false);
+    }
+    if raster_touched {
+        settings.raster = Some(raster);
+        changed = true;
+    }
+    changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::choose_strategy;
+    use stencilcraft_doc::{OperationSettings, Strategy};
+
+    #[test]
+    fn choosing_fill_seeds_the_sweep_settings() {
+        let mut settings = OperationSettings::default();
+        assert!(settings.fill.is_none());
+        choose_strategy(&mut settings, Strategy::Fill);
+        assert_eq!(settings.strategy, Some(Strategy::Fill));
+        assert!(settings.fill.is_some(), "Fill must not fall back to trace");
+    }
+
+    #[test]
+    fn choosing_fill_keeps_the_sweep_settings_already_set() {
+        let mut settings = OperationSettings::default();
+        let fill = stencilcraft_doc::SweepSettings {
+            angle_deg: 45.0,
+            ..Default::default()
+        };
+        settings.fill = Some(fill);
+        choose_strategy(&mut settings, Strategy::Fill);
+        assert_eq!(settings.fill.map(|f| f.angle_deg), Some(45.0));
+    }
+
+    #[test]
+    fn choosing_raster_seeds_the_raster_settings() {
+        let mut settings = OperationSettings::default();
+        choose_strategy(&mut settings, Strategy::Raster);
+        assert!(settings.raster.is_some());
     }
 }

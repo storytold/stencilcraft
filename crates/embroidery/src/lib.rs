@@ -166,18 +166,8 @@ impl EmbroiderySettings {
         }
     }
 
-    /// How the shapes of an operation of this colour are filled, when they are.
-    fn fill_settings(&self, colour: Option<&str>) -> Option<fill::FillSettings> {
-        let colour = colour.and_then(stencilcraft_doc::canvas::parse_hex_color);
-        let own = colour.and_then(|colour| {
-            self.colour_fills.iter().find(|entry| {
-                stencilcraft_doc::canvas::parse_hex_color(&entry.colour) == Some(colour)
-            })
-        });
-        match own {
-            Some(entry) => self.entry_fill(entry),
-            None => self.fill_with(self.fill?, self.fill_spacing_mm, None),
-        }
+    fn default_fill(&self) -> Option<fill::FillSettings> {
+        self.fill_with(self.fill?, self.fill_spacing_mm, None)
     }
 
     /// The fill `entry` asks for; `None` when it leaves fills out.
@@ -203,7 +193,7 @@ impl EmbroiderySettings {
     pub fn validate(&self) -> Result<(), EmbroideryError> {
         self.run_settings().validate()?;
         satin::validate_spacing(self.satin_spacing_mm)?;
-        if let Some(fill) = self.fill_settings(None) {
+        if let Some(fill) = self.default_fill() {
             fill.validate()?;
         }
         for entry in &self.colour_fills {
@@ -414,10 +404,25 @@ pub fn export(doc: &Document, settings: &EmbroiderySettings) -> Result<Exported,
             Ok(())
         }
     };
+    // Index once, keeping the first override even when it explicitly disables filling.
+    let mut overrides = std::collections::BTreeMap::new();
+    for entry in &settings.colour_fills {
+        if let Some(rgb) = stencilcraft_doc::canvas::parse_hex_color(&entry.colour) {
+            overrides
+                .entry(rgb)
+                .or_insert_with(|| settings.entry_fill(entry));
+        }
+    }
     for operation in doc.operations.iter().filter(|op| op.is_output()) {
         let colour = blocks.len();
         let mut sewn = false;
-        let fill_settings = settings.fill_settings(operation.color.as_deref());
+        let fill_settings = operation
+            .color
+            .as_deref()
+            .and_then(stencilcraft_doc::canvas::parse_hex_color)
+            .and_then(|rgb| overrides.get(&rgb))
+            .cloned()
+            .unwrap_or_else(|| settings.default_fill());
         let mut filled_shapes = 0usize;
         for id in &operation.members {
             let Some(shape) = doc.get_shape(*id).filter(|shape| !shape.hidden) else {
@@ -672,6 +677,34 @@ mod tests {
             .iter()
             .filter(|e| matches!(e, Event::ColourChange(_)))
             .count()
+    }
+
+    #[test]
+    fn open_beziers_sew_the_last_point() {
+        let mut quad = BezPath::new();
+        quad.move_to((0., 0.));
+        quad.quad_to((10., 20.), (80., 0.));
+        let mut cubic = BezPath::new();
+        cubic.move_to((0., 0.));
+        cubic.curve_to((10., 15.), (20., 15.), (80., 0.));
+        for path in [quad, cubic] {
+            let exported = export(
+                &doc_with(&[path]),
+                &EmbroiderySettings {
+                    lock_stitches: false,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let runs = decode(&exported.bytes).sewn_runs();
+            assert_eq!(runs.len(), 1);
+            let first = runs[0].first().unwrap();
+            let last = runs[0].last().unwrap();
+            assert_eq!(
+                (first.0.abs_diff(last.0), first.1.abs_diff(last.1)),
+                (800, 0)
+            );
+        }
     }
 
     #[test]
@@ -1110,6 +1143,8 @@ mod tests {
         let mixed = by_colour(vec![
             entry("#ff0000", Some(FillStitch::Cross)),
             entry("#0f0", None),
+            // The same RGB value in another spelling must not re-enable green.
+            entry("#00FF00", Some(FillStitch::Open)),
         ])
         .unwrap();
         // Red is filled with crosses, green is left open, and the operation without a

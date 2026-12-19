@@ -65,6 +65,10 @@ fn main() -> Result<(), String> {
             stencilcraft_doc::save_to(&stencilcraft_testkit::starter(), out)
                 .map_err(|e| e.to_string())
         }
+        Some("-V" | "--version" | "version") => {
+            println!("stencilcraft-cli {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         None | Some("-h" | "--help" | "help") => {
             print_help();
             Ok(())
@@ -333,6 +337,7 @@ fn print_help() {
     println!("      --tile-marks stamps registration brackets and overlap guides on each sheet.");
     println!("      G-code profile: --feed MM_PER_MIN --power S --engrave-power S");
     println!("      --passes N --ramp --laser-mode dynamic|constant.");
+    println!("      --preview prints a per-operation summary of a .gcode export.");
     println!("      Embroidery (.pes, every contour sewn along its outline, one colour block per");
     println!("      operation; no thread colours): --stitch-length MM (default 2.5)");
     println!("      --hoop WxH (default 100x100) --no-lock-stitches. A shape whose line is 1 mm");

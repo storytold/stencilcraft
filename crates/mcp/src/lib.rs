@@ -6,7 +6,7 @@
 //! parseable id gets exactly one response.
 
 use stencilcraft_doc::FORMAT_NAME;
-use stencilcraft_engine::{Command, Engine, EngineError};
+use stencilcraft_engine::{Command, Engine};
 
 /// StencilCraft keeps its existing integer-or-string ID policy (and accepts explicit null IDs).
 pub fn rpc_limits() -> craft_jsonrpc::Limits {
@@ -30,6 +30,13 @@ pub struct Session {
     /// Where the last `doc.open` loaded from, so Save can default there.
     last_path: Option<String>,
     mcp: craft_mcp::Session,
+    hardware: HardwareAccess,
+}
+
+enum HardwareAccess {
+    Direct,
+    Editor,
+    Worker(std::sync::Arc<std::sync::atomic::AtomicBool>),
 }
 
 impl Default for Session {
@@ -43,6 +50,7 @@ impl Session {
         Self {
             engine: Engine::default(),
             last_path: None,
+            hardware: HardwareAccess::Direct,
             mcp: craft_mcp::Session::new(
                 "stencilcraft",
                 env!("CARGO_PKG_VERSION"),
@@ -57,12 +65,45 @@ impl Session {
         Self {
             engine,
             last_path: None,
+            hardware: HardwareAccess::Direct,
             mcp: craft_mcp::Session::new(
                 "stencilcraft",
                 env!("CARGO_PKG_VERSION"),
                 craft_mcp::Policy::Compatible,
             ),
         }
+    }
+
+    /// An editor thread cannot block on device I/O, including inside an MCP batch.
+    pub fn on_editor_thread(mut self) -> Self {
+        self.hardware = HardwareAccess::Editor;
+        self
+    }
+
+    /// Hardware requests use a snapshot and the desktop cancellation flag.
+    pub fn with_hardware_cancel(
+        mut self,
+        cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        self.hardware = HardwareAccess::Worker(cancel);
+        self
+    }
+
+    fn run_command(&mut self, command: Command) -> Result<serde_json::Value, ProtocolError> {
+        let effect = match (&self.hardware, &command) {
+            (HardwareAccess::Editor, Command::Hardware(_)) => {
+                return Err(ProtocolError::Bad(
+                    "Send hardware commands as standalone requests.".into(),
+                ));
+            }
+            (HardwareAccess::Worker(cancel), Command::Hardware(job)) => {
+                stencilcraft_engine::hardware::run_cancellable(&self.engine.doc, job, cancel)
+            }
+            _ => self.engine.run(command),
+        };
+        effect
+            .map_err(|e| ProtocolError::Bad(e.to_string()))
+            .map(stencilcraft_effect_json)
     }
 
     /// Take the engine back out after handling requests.
@@ -272,11 +313,11 @@ impl Session {
             "export.gcode" => {
                 let path = str_param(params, "path")?;
                 let settings = gcode_settings(params)?;
-                let text = stencilcraft_gcode::export(&self.engine.doc, &settings)
+                let report = stencilcraft_gcode::export_report(&self.engine.doc, &settings)
                     .map_err(|e| ProtocolError::Bad(e.to_string()))?;
-                std::fs::write(&path, text)
+                std::fs::write(&path, report.text)
                     .map_err(|e| ProtocolError::Bad(format!("{path}: {e}")))?;
-                Ok(serde_json::json!({ "path": path }))
+                Ok(serde_json::json!({ "path": path, "warnings": report.warnings }))
             }
             "export.pes" => {
                 let path = str_param(params, "path")?;
@@ -428,20 +469,14 @@ impl Session {
             "command.execute" => {
                 let command: Command = serde_json::from_value(params.clone())
                     .map_err(|e| ProtocolError::Bad(format!("bad command parameters: {e}")))?;
-                self.engine
-                    .run(command)
-                    .map_err(|e: EngineError| ProtocolError::Bad(e.to_string()))
-                    .map(stencilcraft_effect_json)
+                self.run_command(command)
             }
             command if ENGINE_TOOLS.iter().any(|(_, name, _)| *name == command) => {
                 let command: Command = serde_json::from_value(
                     serde_json::json!({"command": command, "params": params}),
                 )
                 .map_err(|e| ProtocolError::Bad(format!("bad {command} parameters: {e}")))?;
-                self.engine
-                    .run(command)
-                    .map_err(|e: EngineError| ProtocolError::Bad(e.to_string()))
-                    .map(stencilcraft_effect_json)
+                self.run_command(command)
             }
             other => Err(ProtocolError::Bad(format!("unknown method: {other}"))),
         }
@@ -651,7 +686,7 @@ fn engine_tool_schema(command: &str) -> (serde_json::Value, serde_json::Value) {
             json!({"id": {"type": "integer"}, "x": number, "y": number, "width": number, "height": number}),
             json!(["id", "x", "y", "width", "height"]),
         ),
-        "image.remove" => (json!({"id": {"type": "integer"}}), json!(["id"])),
+        "image.fit-board" | "image.remove" => (json!({"id": {"type": "integer"}}), json!(["id"])),
         "text.add" | "text.edit" => {
             let string = json!({"type": "string"});
             let boolean = json!({"type": "boolean"});
@@ -903,6 +938,8 @@ fn mats_schema() -> serde_json::Value {
         "copies": {"type": "integer", "minimum": 1, "maximum": 100},
         "spacing_mm": number,
         "nest": {"type": "boolean"},
+        "algorithm": {"type": "string", "enum": ["bounding-box", "voxel"], "description": "Packer when nesting: bounding-box (default) or voxel (contour-aware; needs nest; falls back to bounding-box)"},
+        "voxel_mm": {"type": "number", "minimum": 0.1, "maximum": 10, "description": "Voxel cell size in mm, for algorithm voxel (default 1)"},
         "rotation_step_deg": number,
         "mirror_on": ints,
         "mirror_off": ints,
@@ -995,7 +1032,7 @@ const ENGINE_TOOLS: &[(&str, &str, &str)] = &[
     (
         "shapes_nest",
         "shapes.nest",
-        "Nesting: pack the shapes onto the page as tightly as they go. Args: ids, spacing_mm, rotation_step_deg (0 = upright).",
+        "Nesting: pack the shapes onto the page as tightly as they go. Args: ids, spacing_mm, rotation_step_deg (0 = upright), algorithm (bounding-box or voxel), voxel_mm (0.1–10, used by voxel).",
     ),
     (
         "shapes_detach_lines",
@@ -1156,6 +1193,11 @@ const ENGINE_TOOLS: &[(&str, &str, &str)] = &[
         "image_remove_background",
         "image.remove-background",
         "Make a placed image's background transparent: flood fill from the border through colours within tolerance (0-100 %) of the border's dominant colour.",
+    ),
+    (
+        "image_fit_board",
+        "image.fit-board",
+        "Centre a placed image on the main board and scale it proportionally to fit. Args: id.",
     ),
     (
         "image_set_bounds",
@@ -1482,7 +1524,7 @@ const ENGINE_TOOLS: &[(&str, &str, &str)] = &[
     (
         "production_mats",
         "production.mats",
-        "Lay pieces onto mats by material/colour/operation: copies, spacing, nesting with rotation steps, mirror per mat, mat-free.",
+        "Lay pieces onto mats by material/colour/operation: copies, spacing, nesting with rotation steps (bounding-box or contour-aware voxel), mirror per mat, mat-free. Each mat reports the algorithm that placed it (voxel falls back to bounding-box; null for the column layout).",
     ),
     (
         "production_job",

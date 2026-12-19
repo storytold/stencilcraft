@@ -17,6 +17,7 @@ mod path_edit;
 mod production;
 pub mod text;
 pub use production::{ProductionCommand, ProductionEffect, ProductionField, StickerCut};
+pub use stencilcraft_layout::NestAlgorithm;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -294,7 +295,12 @@ pub enum Command {
     #[serde(rename = "image.remove")]
     ImageRemove { id: u64 },
 
-    /// Move/resize a placed image, millimetres.
+    /// Centre a placed image on the main board at the largest size that fits its pixel aspect ratio.
+    #[serde(rename = "image.fit-board")]
+    ImageFitBoard { id: u64 },
+
+    /// Move/resize a placed image, millimetres. `rotation_deg` (when given) turns it clockwise
+    /// about its centre, in degrees; omitted keeps the current turn.
     #[serde(rename = "image.set-bounds")]
     ImageSetBounds {
         id: u64,
@@ -302,6 +308,8 @@ pub enum Command {
         y: f64,
         width: f64,
         height: f64,
+        #[serde(default)]
+        rotation_deg: Option<f64>,
     },
 
     /// Trace a placed image into closed paths (`options` as
@@ -481,7 +489,10 @@ pub enum Command {
     ShapesDetachLines { ids: Vec<u64>, width_mm: f64 },
     /// Nesting (Silhouette's Nesting panel): pack the selected shapes onto the page as
     /// tightly as they go, `spacing_mm` apart, turning them in `rotation_step_deg` steps (0 keeps
-    /// them upright). One undo step; an error when they do not fit on the page.
+    /// them upright). `algorithm` is `bounding-box` (default) or `voxel`; voxel packs rasterised
+    /// shapes on a `voxel_mm` cell (0.1–10) so concave pieces can use the gaps, and falls back to
+    /// bounding boxes when it cannot place every piece. One undo step; an error when they do not
+    /// fit on the page.
     #[serde(rename = "shapes.nest")]
     ShapesNest {
         ids: Vec<u64>,
@@ -489,6 +500,10 @@ pub enum Command {
         spacing_mm: f64,
         #[serde(default)]
         rotation_step_deg: f64,
+        #[serde(default)]
+        algorithm: NestAlgorithm,
+        #[serde(default = "default_voxel_mm")]
+        voxel_mm: f64,
     },
     /// Cut the shapes along the straight line `from` → `to` (Silhouette's Knife). `solid`
     /// separates closed shapes into closed pieces with `gap_mm` between them; `outline` splits
@@ -627,6 +642,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_voxel_mm() -> f64 {
+    1.0
+}
+
 fn cut_style() -> CutStyle {
     CutStyle::Cut
 }
@@ -757,6 +776,12 @@ pub enum Effect {
     /// Shapes whose paths or flags changed in place.
     ShapesEdited {
         ids: Vec<u64>,
+    },
+    /// Shapes were nested; `algorithm` is the packer that actually placed them (voxel can
+    /// fall back to bounding boxes).
+    ShapesNested {
+        ids: Vec<u64>,
+        algorithm: NestAlgorithm,
     },
     /// A query's matching shape ids, in document order.
     Selection {
@@ -982,6 +1007,7 @@ impl Engine {
                 | Command::LayerRemove { .. }
                 | Command::ImagePlace { .. }
                 | Command::ImageRemove { .. }
+                | Command::ImageFitBoard { .. }
                 | Command::ImageSetBounds { .. }
                 | Command::ImageTrace { .. }
                 | Command::ImageTraceColours { .. }
@@ -1692,7 +1718,28 @@ impl Engine {
                 if self.doc.images.len() == before {
                     return Err(no_image("image.remove", id));
                 }
+                for operation in &mut self.doc.operations {
+                    operation.members.retain(|member| *member != id);
+                }
                 Ok(Effect::ImageRemoved { id })
+            }
+            Command::ImageFitBoard { id } => {
+                let board = &self.doc.board;
+                let image = self
+                    .doc
+                    .images
+                    .iter_mut()
+                    .find(|image| image.id == id)
+                    .ok_or_else(|| no_image("image.fit-board", id))?;
+                let w = f64::from(image.width_px);
+                let h = f64::from(image.height_px);
+                let scale = (board.width_mm / w).min(board.height_mm / h);
+                image.width_mm = w * scale;
+                image.height_mm = h * scale;
+                image.x_mm = (board.width_mm - image.width_mm) / 2.0;
+                image.y_mm = (board.height_mm - image.height_mm) / 2.0;
+                self.doc.validate().map_err(invalid("image.fit-board"))?;
+                Ok(Effect::ImageChanged { id })
             }
             Command::ImageSetBounds {
                 id,
@@ -1700,7 +1747,13 @@ impl Engine {
                 y,
                 width,
                 height,
+                rotation_deg,
             } => {
+                if rotation_deg.is_some_and(|deg| !deg.is_finite()) {
+                    return Err(EngineError::Invalid(
+                        "image.set-bounds: the rotation must be a finite angle".to_string(),
+                    ));
+                }
                 let image = self
                     .doc
                     .images
@@ -1711,6 +1764,9 @@ impl Engine {
                 image.y_mm = y;
                 image.width_mm = width;
                 image.height_mm = height;
+                if let Some(deg) = rotation_deg {
+                    image.rotation_deg = normalized_deg(deg);
+                }
                 self.doc.validate().map_err(invalid("image.set-bounds"))?;
                 Ok(Effect::ImageChanged { id })
             }
@@ -1768,6 +1824,7 @@ impl Engine {
                         y_mm: 0.0,
                         width_mm,
                         height_mm,
+                        rotation_deg: 0.0,
                         ..straight
                     };
                 }
@@ -1842,7 +1899,10 @@ impl Engine {
                 );
                 let points: Vec<[f64; 2]> = points_mm
                     .iter()
-                    .map(|p| [(p[0] - image.x_mm) * sx, (p[1] - image.y_mm) * sy])
+                    .map(|p| {
+                        let local = image.to_local(kurbo::Point::new(p[0], p[1]));
+                        [local.x * sx, local.y * sy]
+                    })
                     .collect();
                 let pixels = stencilcraft_raster::image_pixels(image)
                     .and_then(|pixels| {
@@ -1874,8 +1934,9 @@ impl Engine {
                     )));
                 }
                 // The pixel under the point; one off the image changes nothing.
-                let u = (x_mm - image.x_mm) / image.width_mm * f64::from(image.width_px);
-                let v = (y_mm - image.y_mm) / image.height_mm * f64::from(image.height_px);
+                let local = image.to_local(kurbo::Point::new(x_mm, y_mm));
+                let u = local.x / image.width_mm * f64::from(image.width_px);
+                let v = local.y / image.height_mm * f64::from(image.height_px);
                 if !(u >= 0.0
                     && v >= 0.0
                     && u < f64::from(image.width_px)
@@ -2019,25 +2080,33 @@ impl Engine {
                 ids,
                 spacing_mm,
                 rotation_step_deg,
+                algorithm,
+                voxel_mm,
             } => {
                 const NAME: &str = "shapes.nest";
                 let ids = unique_ids(&ids, NAME)?;
                 let page =
                     kurbo::Rect::new(0.0, 0.0, self.doc.board.width_mm, self.doc.board.height_mm);
-                let moves = stencilcraft_layout::nest_on_page(
+                let outcome = stencilcraft_layout::nest_on_page(
                     &self.doc,
                     &ids,
                     page,
                     spacing_mm,
                     rotation_step_deg,
+                    algorithm,
+                    voxel_mm,
                 )
                 .map_err(|e| EngineError::Invalid(format!("{NAME}: {e}")))?;
+                let algorithm = outcome.algorithm;
                 let mut moved = Vec::new();
-                for (shape_ids, map) in moves {
+                for (shape_ids, map) in outcome.moves {
                     self.vector_transform(&shape_ids, map, NAME)?;
                     moved.extend(shape_ids);
                 }
-                Ok(Effect::ShapesEdited { ids: moved })
+                Ok(Effect::ShapesNested {
+                    ids: moved,
+                    algorithm,
+                })
             }
             Command::ShapesSetLocked { ids, locked } => {
                 self.set_flags(&ids, "shapes.set-locked", |shape| shape.locked = locked)
@@ -2272,6 +2341,9 @@ impl Engine {
             if rest.subpaths.is_empty() {
                 for layer in &mut self.doc.layers {
                     layer.members.retain(|m| *m != b);
+                }
+                for op in &mut self.doc.operations {
+                    op.members.retain(|m| *m != b);
                 }
                 self.doc.shapes.retain(|s| s.id != b);
             } else if let Some(shape) = self.doc.get_shape_mut(b) {
@@ -2622,8 +2694,9 @@ impl Engine {
             image.height_mm / f64::from(image.height_px),
         );
         let (fx, fy) = (f64::from(ox), f64::from(oy));
+        let turn = kurbo::Affine::rotate_about(image.rotation_deg.to_radians(), image.centre());
         let map = |p: kurbo::Point| {
-            kurbo::Point::new(image.x_mm + (p.x + fx) * sx, image.y_mm + (p.y + fy) * sy)
+            turn * kurbo::Point::new(image.x_mm + (p.x + fx) * sx, image.y_mm + (p.y + fy) * sy)
         };
         let kind = document::op_of_style(style)
             .ok_or_else(|| EngineError::Invalid("image.trace: unknown style".to_string()))?;
@@ -2765,8 +2838,9 @@ impl Engine {
             image.height_mm / f64::from(image.height_px.max(1)),
         );
         let (fx, fy) = (f64::from(ox), f64::from(oy));
+        let turn = kurbo::Affine::rotate_about(image.rotation_deg.to_radians(), image.centre());
         let map = |p: kurbo::Point| {
-            kurbo::Point::new(image.x_mm + (p.x + fx) * sx, image.y_mm + (p.y + fy) * sy)
+            turn * kurbo::Point::new(image.x_mm + (p.x + fx) * sx, image.y_mm + (p.y + fy) * sy)
         };
         let mut ids = Vec::new();
         for (colour, mask) in rgb.iter().zip(&masks) {
@@ -2904,6 +2978,13 @@ impl Engine {
                 return Err(EngineError::Invalid(format!("{command}: {error}")));
             }
         }
+        // The result keeps the backmost input's operation (the first id of the
+        // back-to-front stack; `shape.pathfinder` normalizes to paint order first).
+        // Read the style before the session edit: the inputs are gone afterwards.
+        let backmost_kind = ids
+            .first()
+            .copied()
+            .and_then(|id| document::op_of_style(document::style_of_shape(&self.doc, id)));
         self.sync_doc_from_session()?;
         let result_ids: Vec<u64> = self
             .doc
@@ -2913,11 +2994,7 @@ impl Engine {
                     .then_some(shape.id)
             })
             .collect();
-        // The result keeps the backmost input's operation (the first id of the
-        // back-to-front stack; `shape.pathfinder` normalizes to paint order first).
-        if let Some(backmost) = ids.first().copied()
-            && let Some(kind) = document::op_of_style(document::style_of_shape(&self.doc, backmost))
-        {
+        if let Some(kind) = backmost_kind {
             for op in self.doc.operations.iter_mut() {
                 op.members.retain(|m| !result_ids.contains(m));
             }
@@ -3683,6 +3760,11 @@ impl Engine {
             }
             updated.shapes.push(shape);
         }
+        // Any geometry the session removed is gone from the operations too. Without this
+        // the document keeps dangling members, which `validate` rejects, so the next
+        // document command (deleting the operation itself included) fails.
+        updated.prune_members();
+        updated.groups = updated.pruned_groups();
         self.shape_nodes = active_nodes
             .iter()
             .map(|(shape_id, node_id)| (*shape_id, *node_id))
@@ -3867,6 +3949,12 @@ fn invalid<E: std::fmt::Display>(command: &'static str) -> impl Fn(E) -> EngineE
 
 fn no_image(command: &str, id: u64) -> EngineError {
     EngineError::Invalid(format!("{command}: no image with id {id}"))
+}
+
+/// A clockwise angle in degrees folded into (-180, 180], so a turned image keeps one value.
+fn normalized_deg(deg: f64) -> f64 {
+    let deg = deg.rem_euclid(360.0);
+    if deg > 180.0 { deg - 360.0 } else { deg }
 }
 
 /// Non-empty, duplicate-free shape ids, in the order given.
@@ -4291,6 +4379,8 @@ mod tests {
                 ids: ids.clone(),
                 spacing_mm: 2.0,
                 rotation_step_deg: 0.0,
+                algorithm: NestAlgorithm::Voxel,
+                voxel_mm: 1.0,
             })
             .unwrap();
         let (w, h) = (engine.doc.board.width_mm, engine.doc.board.height_mm);
@@ -6233,6 +6323,32 @@ mod tests {
     }
 
     #[test]
+    fn fit_image_to_board_centres_without_distortion_and_undo_restores_placement() {
+        let mut engine = Engine::default();
+        for (w, h) in [(20, 2), (2, 20)] {
+            let pixels = craft_raster_codecs::common::Pixels::new(w, h);
+            let image = stencilcraft_raster::place(&pixels, "photo", 300.0).unwrap();
+            let Effect::ImageAdded { id } = engine.run(Command::ImagePlace { image }).unwrap()
+            else {
+                panic!("expected ImageAdded");
+            };
+            let original = engine.doc.images.clone();
+            engine.run(Command::ImageFitBoard { id }).unwrap();
+            let fitted = engine.doc.images.last().unwrap();
+            let board = &engine.doc.board;
+            assert!(
+                (fitted.width_mm / fitted.height_mm - f64::from(w) / f64::from(h)).abs() < 1e-9
+            );
+            assert!((2.0 * fitted.x_mm + fitted.width_mm - board.width_mm).abs() < 1e-9);
+            assert!((2.0 * fitted.y_mm + fitted.height_mm - board.height_mm).abs() < 1e-9);
+            assert!(fitted.x_mm >= -1e-9 && fitted.y_mm >= -1e-9);
+            assert!(fitted.x_mm.abs().min(fitted.y_mm.abs()) < 1e-9);
+            assert!(engine.undo());
+            assert_eq!(engine.doc.images, original);
+        }
+    }
+
+    #[test]
     fn image_place_trace_detach_and_undo() {
         // A 20×20 px image at 10 px/mm with a dark 10 px square in the middle.
         let pixels = craft_raster_codecs::common::Pixels::from_fn(20, 20, |x, y| {
@@ -6291,12 +6407,37 @@ mod tests {
                     x: 0.0,
                     y: 0.0,
                     width: -1.0,
-                    height: 1.0
+                    height: 1.0,
+                    rotation_deg: None
                 })
                 .is_err()
         );
+        engine
+            .run(Command::Document(
+                crate::document::DocumentCommand::OperationCreate {
+                    name: "Photo".to_string(),
+                    kind: stencilcraft_doc::OperationKind::Engrave,
+                    settings: stencilcraft_doc::OperationSettings {
+                        strategy: Some(stencilcraft_doc::Strategy::Raster),
+                        ..Default::default()
+                    },
+                    color: None,
+                    icon: None,
+                    members: vec![id],
+                },
+            ))
+            .unwrap();
         engine.run(Command::ImageRemove { id }).unwrap();
         assert!(engine.doc.images.is_empty());
+        assert!(
+            engine
+                .doc
+                .operations
+                .iter()
+                .all(|op| op.members.iter().all(|member| *member != id)),
+            "removing the image drops it from the raster operation"
+        );
+        engine.doc.validate().expect("the document stays valid");
     }
 
     #[test]

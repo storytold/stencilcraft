@@ -190,18 +190,23 @@ pub fn fill(
         stitch => row_runs(&rows, stitch, settings.stitch_length_mm)?,
     };
     let turned = Affine::rotate(settings.angle_deg.to_radians());
-    Ok(runs
-        .into_iter()
+    // Lock stitches also occupy positions in the output.
+    let mut remaining = MAX_RUN_POINTS;
+    runs.into_iter()
         .filter(|run| run.len() >= 2)
         .map(|run| {
             let run: Vec<Point> = run.into_iter().map(|point| turned * point).collect();
-            if settings.lock_stitches {
+            let run = if settings.lock_stitches {
                 plan::with_locks(run)
             } else {
                 run
-            }
+            };
+            remaining = remaining
+                .checked_sub(run.len())
+                .ok_or(PlanError::TooManyPoints)?;
+            Ok(run)
         })
-        .collect())
+        .collect()
 }
 
 /// One stretch of a row inside the shape: where it starts and ends along the row.
@@ -453,10 +458,6 @@ fn row_runs(
             FillStitch::SplitSatin => sew_split_satin(rows, &section, entry, budget)?,
             _ => sew_rows(rows, &section, entry, stitch_length, budget)?,
         };
-        total += points.len();
-        if total > MAX_RUN_POINTS {
-            return Err(PlanError::TooManyPoints);
-        }
         // The needle sews on into this section only where the shape itself carries on: from
         // the row it stopped on to the next one, between spans that lie over each other.
         // Anything else is a way across open fabric, which is travelled, not sewn.
@@ -470,16 +471,28 @@ fn row_runs(
         };
         match runs.last_mut() {
             Some(run) if carries_on => {
+                let previous = run.len();
                 let mut points = points.into_iter();
                 // The way there runs along the edge; a long one is divided.
                 if let Some(first) = points.next() {
                     push_line(run, first, step);
                 }
+                // Include any intermediate positions between sections.
+                total += run.len() - previous + points.len();
+                if total > MAX_RUN_POINTS {
+                    return Err(PlanError::TooManyPoints);
+                }
                 for point in points {
                     push(run, point);
                 }
             }
-            _ => runs.push(points),
+            _ => {
+                total += points.len();
+                if total > MAX_RUN_POINTS {
+                    return Err(PlanError::TooManyPoints);
+                }
+                runs.push(points);
+            }
         }
         at = runs.last().and_then(|run| run.last()).copied();
         ended = section.row(entry, section.spans.len().saturating_sub(1));
@@ -699,6 +712,7 @@ fn cross_runs(rows: &Rows) -> Result<Vec<Vec<Point>>, PlanError> {
         from_left: true,
     };
     let mut runs: Vec<Vec<Point>> = Vec::new();
+    let mut total = 0usize;
     // The row of crosses sewn last.
     let mut ended: Option<Span> = None;
     for turn in 0..waiting.len() {
@@ -749,7 +763,12 @@ fn cross_runs(rows: &Rows) -> Result<Vec<Vec<Point>>, PlanError> {
                 continue;
             };
             // To a joined row: along the grid line between the two rows, a square at a time.
+            let previous = run.len();
             push_line(run, start, size);
+            total += run.len() - previous + count * 2 + 1;
+            if total > MAX_RUN_POINTS {
+                return Err(PlanError::TooManyPoints);
+            }
             for node in 1..=count {
                 push(run, corner(node, true));
             }
@@ -812,6 +831,22 @@ mod tests {
             Point::new(x + width, y + height),
             Point::new(x, y + height),
         ]
+    }
+
+    #[test]
+    fn cross_fill_includes_locks_in_the_point_limit() {
+        let mut options = settings(FillStitch::Cross);
+        options.spacing_mm = 1.0;
+        let shape = [rect(0.0, 0.0, (MAX_RUN_POINTS / 2 - 1) as f64, 1.0)];
+        assert_eq!(
+            needle_positions(&fill(&shape, &options).unwrap()),
+            MAX_RUN_POINTS
+        );
+        options.lock_stitches = true;
+        assert!(matches!(
+            fill(&shape, &options),
+            Err(PlanError::TooManyPoints)
+        ));
     }
 
     fn circle(centre: Point, radius: f64) -> Vec<Point> {

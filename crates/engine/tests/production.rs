@@ -4,7 +4,7 @@
 
 use kurbo::BezPath;
 use stencilcraft_doc::CutStyle;
-use stencilcraft_engine::{Command, Effect, Engine, ProductionEffect};
+use stencilcraft_engine::{Command, Effect, Engine, NestAlgorithm, ProductionEffect};
 use vectorcraft_geom::{FillRule, PathData};
 
 fn rect_path(x: f64, y: f64, w: f64, h: f64) -> BezPath {
@@ -41,6 +41,68 @@ fn area(path: &BezPath) -> f64 {
 
 fn total_area(engine: &Engine) -> f64 {
     engine.doc.shapes().map(|s| area(&s.path)).sum()
+}
+
+#[test]
+fn operation_create_takes_shapes_and_images_whatever_the_strategy() {
+    use stencilcraft_doc::{OperationKind, OperationSettings, RasterImage, Strategy};
+    use stencilcraft_engine::document::DocumentCommand;
+
+    let mut engine = Engine::default();
+    let shape = add(&mut engine, rect_path(0.0, 0.0, 10.0, 10.0));
+    let image = RasterImage {
+        id: 0,
+        name: "source".to_string(),
+        x_mm: 0.0,
+        y_mm: 0.0,
+        width_mm: 10.0,
+        height_mm: 10.0,
+        rotation_deg: 0.0,
+        width_px: 1,
+        height_px: 1,
+        png_base64: "x".into(),
+        original_png_base64: None,
+    };
+    let Effect::ImageAdded { id: image } = engine.run(Command::ImagePlace { image }).unwrap()
+    else {
+        panic!("image.place");
+    };
+    let create = |strategy: Strategy, members: Vec<u64>| {
+        Command::Document(DocumentCommand::OperationCreate {
+            name: "pass".to_string(),
+            kind: OperationKind::Engrave,
+            settings: OperationSettings {
+                strategy: Some(strategy),
+                raster: (strategy == Strategy::Raster).then(Default::default),
+                fill: (strategy == Strategy::Fill).then(Default::default),
+                ..OperationSettings::default()
+            },
+            color: None,
+            icon: None,
+            members,
+        })
+    };
+
+    engine
+        .run(create(Strategy::Raster, vec![image, shape]))
+        .unwrap();
+    assert_eq!(
+        engine.doc.operations.last().map(|o| o.members.clone()),
+        Some(vec![image, shape]),
+        "a Raster operation takes an image and a shape"
+    );
+    engine
+        .run(create(Strategy::Fill, vec![image, shape]))
+        .unwrap();
+    assert_eq!(
+        engine.doc.operations.last().map(|o| o.members.clone()),
+        Some(vec![image, shape]),
+        "a Fill operation takes the same members"
+    );
+    assert!(
+        engine.run(create(Strategy::Fill, vec![404])).is_err(),
+        "an id that names no object is still refused"
+    );
 }
 
 #[test]
@@ -638,4 +700,128 @@ fn stroke_width_roundtrips_as_artwork_without_changing_production() {
     assert_eq!(engine.doc, opened);
     assert!(engine.undo());
     assert_eq!(engine.doc, before);
+}
+
+#[test]
+fn production_mats_report_the_packer_and_keep_legacy_requests() {
+    let mut engine = Engine::default();
+    for x in [0.0, 300.0] {
+        let mut l = BezPath::new();
+        l.move_to((x, 0.0));
+        l.line_to((x + 200.0, 0.0));
+        l.line_to((x + 200.0, 60.0));
+        l.line_to((x + 60.0, 60.0));
+        l.line_to((x + 60.0, 200.0));
+        l.line_to((x, 200.0));
+        l.close_path();
+        add(&mut engine, l);
+    }
+    let mut mats = |params: serde_json::Value| match run(
+        &mut engine,
+        serde_json::json!({"command": "production.mats", "params": params}),
+    ) {
+        Ok(Effect::Production(ProductionEffect::Mats(m))) => Ok(m),
+        Ok(other) => panic!("{other:?}"),
+        Err(e) => Err(e),
+    };
+    let voxel = mats(
+        serde_json::json!({"mat": "12x12", "nest": true, "algorithm": "voxel", "voxel_mm": 1.0}),
+    )
+    .unwrap();
+    let legacy = mats(serde_json::json!({"mat": "12x12", "nest": true})).unwrap();
+    let columns = mats(serde_json::json!({"mat": "12x12"})).unwrap();
+    assert!(
+        voxel
+            .mats
+            .iter()
+            .all(|m| m.algorithm == Some(NestAlgorithm::Voxel))
+    );
+    assert!(
+        legacy
+            .mats
+            .iter()
+            .all(|m| m.algorithm == Some(NestAlgorithm::BoundingBox))
+    );
+    assert!(columns.mats.iter().all(|m| m.algorithm.is_none()));
+    assert!(voxel.mats.len() < legacy.mats.len(), "the Ls share a mat");
+    let json = serde_json::to_value(&voxel).unwrap();
+    assert_eq!(json["mats"][0]["algorithm"], "voxel");
+    assert!(
+        mats(serde_json::json!({"algorithm": "voxel"})).is_err(),
+        "voxel needs nest"
+    );
+}
+
+/// Every operation member is a shape (else the document no longer validates and nothing
+/// exports), and every shape is still in an operation (else it is never cut).
+fn assert_operations_sound(engine: &Engine, after: &str) {
+    engine
+        .doc
+        .validate()
+        .unwrap_or_else(|e| panic!("{after}: {e}"));
+    for shape in engine.doc.shapes() {
+        assert!(
+            engine
+                .doc
+                .operations
+                .iter()
+                .any(|o| o.members.contains(&shape.id)),
+            "{after}: shape {} is in no operation",
+            shape.id
+        );
+    }
+}
+
+#[test]
+fn replacing_shapes_keeps_operation_members_valid() {
+    let commands = [
+        (
+            "combine",
+            serde_json::json!({"command": "shapes.combine", "params": {"ids": [1, 2], "operation": "unite"}}),
+        ),
+        (
+            "weld",
+            serde_json::json!({"command": "shapes.weld", "params": {"ids": [1, 2]}}),
+        ),
+        (
+            "sticker",
+            serde_json::json!({"command": "shapes.create-sticker", "params": {"ids": [1, 2], "border_mm": 2.0}}),
+        ),
+        (
+            "flatten",
+            serde_json::json!({"command": "shapes.flatten", "params": {"ids": [1, 2]}}),
+        ),
+        (
+            "slice",
+            serde_json::json!({"command": "shapes.slice", "params": {"a": 1, "b": 2}}),
+        ),
+    ];
+    for (name, command) in commands {
+        let mut engine = Engine::default();
+        let a = add(&mut engine, rect_path(0.0, 0.0, 20.0, 20.0));
+        let b = add(&mut engine, rect_path(10.0, 0.0, 20.0, 20.0));
+        assert_eq!((a, b), (1, 2));
+        run(&mut engine, command).unwrap();
+        assert_operations_sound(&engine, name);
+        assert!(engine.undo());
+        assert_operations_sound(&engine, &format!("{name}, undone"));
+    }
+
+    // Uncombine gives the members back the combined shape's operation.
+    let mut engine = Engine::default();
+    let a = add(&mut engine, rect_path(0.0, 0.0, 20.0, 20.0));
+    let b = add(&mut engine, rect_path(10.0, 0.0, 20.0, 20.0));
+    let Effect::ShapeAdded { id } = run(
+        &mut engine,
+        serde_json::json!({"command": "shapes.combine", "params": {"ids": [a, b], "operation": "subtract"}}),
+    )
+    .unwrap() else {
+        panic!()
+    };
+    run(
+        &mut engine,
+        serde_json::json!({"command": "shapes.uncombine", "params": {"id": id}}),
+    )
+    .unwrap();
+    assert_operations_sound(&engine, "uncombine");
 }

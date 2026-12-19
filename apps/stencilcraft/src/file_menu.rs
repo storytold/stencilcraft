@@ -64,26 +64,22 @@ pub const EXPORT_DPI: f64 = 300.0;
 
 impl StencilApp {
     /// Keep both desktop image pickers in sync with the shared raster capability registry.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn import_image_dialog(&mut self) {
         let extensions: Vec<_> = stencilcraft_import::FORMAT_CAPABILITIES
             .iter()
             .filter(|capability| capability.raster)
             .flat_map(|capability| capability.extensions.iter().copied())
             .collect();
-        if let Some(path) = rfd::FileDialog::new()
-            .add_filter("Raster images", &extensions)
-            .pick_file()
-        {
+        if let Some(path) = self.picker.open(&[("Raster images", &extensions)]) {
             self.import_image(path);
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn import_vector_dialog(&mut self, kind: ImportKind) {
         let (name, extensions) = kind.filter();
-        if let Some(path) = rfd::FileDialog::new()
-            .add_filter(name, extensions)
-            .pick_file()
-        {
+        if let Some(path) = self.picker.open(&[(name, extensions)]) {
             self.import_svg(path);
         }
     }
@@ -99,11 +95,12 @@ impl StencilApp {
             .map_err(|e| e.to_string())
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn export_dialog(&mut self, kind: ExportKind) {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter(kind.label(), &[kind.extension()])
-            .set_file_name(format!("{}.{}", kind.file_stem(), kind.extension()))
-            .save_file()
+        let suggested = format!("{}.{}", kind.file_stem(), kind.extension());
+        let Some(path) = self
+            .picker
+            .save(&[(kind.label(), &[kind.extension()])], &suggested)
         else {
             return;
         };
@@ -131,6 +128,7 @@ impl StencilApp {
             .map_err(|e| e.to_string())
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn export_embroidery_dialog(&mut self) {
         let Some(path) = rfd::FileDialog::new()
             .add_filter("PES", &["pes"])
@@ -149,20 +147,61 @@ impl StencilApp {
                 .map(|()| exported.report)
                 .map_err(|e| e.to_string())
         }) {
-            // The status line is where the user learns what the file does not carry, and in
-            // which order to thread the machine.
-            Ok(report) => format!(
-                "exported PES to {}: {}{}; {}",
-                path.display(),
-                report.summary(),
-                report
-                    .sewing_order()
-                    .map(|order| format!("; sewing order: {order}"))
-                    .unwrap_or_default(),
-                report.warnings.join("; ")
-            ),
+            Ok(report) => {
+                let message = format!(
+                    "exported PES to {}: {}; {}",
+                    path.display(),
+                    report.summary(),
+                    report.warnings.join("; ")
+                );
+                self.embroidery_report = (report.blocks.len() > 1).then_some(report);
+                message
+            }
             Err(e) => format!("PES export failed: {e}"),
         };
+    }
+
+    /// The status bar cannot fit a long sewing order. Keep every block and palette
+    /// number available together until the user closes the scrollable dialog.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn embroidery_report_dialog(&mut self, ui: &mut eframe::egui::Ui) {
+        use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
+        use craft_ui::dialog::Dialog;
+        use craft_ui::display::Text;
+        use craft_ui::sections::{DialogRole, FooterButton};
+        let Some(report) = self.embroidery_report.as_ref() else {
+            return;
+        };
+        let mut open = true;
+        let shown = Dialog::new(crate::i18n::t("Embroidery sewing order"))
+            .id_salt("embroidery-sewing-order")
+            .resizable(true)
+            .overlay(|overlay| overlay.size(eframe::egui::vec2(540.0, 400.0)))
+            .opened(Bind::bound(&mut open))
+            .buttons([FooterButton::new(
+                crate::i18n::t("Close"),
+                DialogRole::Cancel,
+            )])
+            .show(ui, |ui, _| {
+                let _ = Text::new(report.summary()).show(ui);
+                for (index, block) in report.blocks.iter().enumerate() {
+                    let label = crate::i18n::fill(
+                        "{number}. {operation} · Palette {entry}",
+                        &[
+                            ("number", &(index + 1).to_string()),
+                            ("operation", &block.operation.replace(['\r', '\n'], " ")),
+                            ("entry", &block.palette_index.to_string()),
+                        ],
+                    );
+                    let _ = Text::new(label).show(ui);
+                }
+                for warning in &report.warnings {
+                    let _ = Text::new(warning.clone()).show(ui);
+                }
+            });
+        if !open || shown.output.closed.is_some() {
+            self.embroidery_report = None;
+        }
     }
 
     /// Save the current artwork as another file without changing the open tab, save point,
@@ -175,17 +214,17 @@ impl StencilApp {
         stencilcraft_doc::save_to(&self.engine.doc, path).map_err(|e| e.to_string())
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn save_copy_dialog(&mut self) {
         let suggested_name = format!(
             "{} copy.{}",
             self.doc_title,
             stencilcraft_doc::FORMAT_EXTENSION
         );
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("StencilCraft", &[stencilcraft_doc::FORMAT_EXTENSION])
-            .set_file_name(suggested_name)
-            .save_file()
-        else {
+        let Some(path) = self.picker.save(
+            &[("StencilCraft", &[stencilcraft_doc::FORMAT_EXTENSION])],
+            &suggested_name,
+        ) else {
             return;
         };
         let Some(path) = path.to_str() else {
@@ -215,16 +254,17 @@ impl StencilApp {
 
     /// File › Save Selection As: save just the selection as its own document; the open
     /// document and its file are unchanged.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn save_selection_dialog(&mut self) {
         let Some(doc) = self.selection_document() else {
             self.status = "select shapes to save".to_string();
             return;
         };
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("StencilCraft", &[stencilcraft_doc::FORMAT_EXTENSION])
-            .set_file_name(format!("selection.{}", stencilcraft_doc::FORMAT_EXTENSION))
-            .save_file()
-        else {
+        let suggested = format!("selection.{}", stencilcraft_doc::FORMAT_EXTENSION);
+        let Some(path) = self.picker.save(
+            &[("StencilCraft", &[stencilcraft_doc::FORMAT_EXTENSION])],
+            &suggested,
+        ) else {
             return;
         };
         let path = path.to_string_lossy().into_owned();

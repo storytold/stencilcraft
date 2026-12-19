@@ -35,7 +35,7 @@ and `machine_dry_run` (see [Cutting machines](#cutting-machines)), the replicate
 `shapes_replicate_side`, `shapes_replicate_array`, `shapes_replicate_fill`,
 `shapes_mirror_copy`, `shapes_rotate_copies` and `shapes_offset` (see
 [Replicate and offset](#replicate-and-offset)), and the image tools `image_trace`,
-`image_remove_background`, `image_set_bounds` and `image_remove` (see
+`image_remove_background`, `image_set_bounds`, `image_fit_board` and `image_remove` (see
 [Import and trace](#import-and-trace)), and the text tools `text_add`, `text_edit`,
 `text_to_outlines`, `text_ungroup`, `text_fonts` and `text_monogram` (see [Text](#text)). Their
 `export_dxf`, `export_gcode`, `tile_run`, `tile_preview`, `command_execute`, and the
@@ -50,7 +50,17 @@ arguments correspond to the legacy method parameters below. `tile_run` takes an 
 the cut profile: `feed` (mm/min), `power` and `engrave_power` (0–1000), `passes` (1–10),
 `ramp` (power climbs to the last pass) and `mode` (`dynamic` for `M4`, `constant` for
 `M3`). Unset knobs keep the documented defaults; out-of-range values come back as a normal
-tool error naming the knob. `export_pes` writes a Brother PES embroidery file: every
+tool error naming the knob. A per-operation power, speed or passes value overrides these
+export defaults when set (zero power or speed, and passes equal to 1, mean not set; an
+operation set to passes 1 cannot override an explicit `passes` of 3). Operations whose tool
+has no G-code driver are skipped with a warning; the result lists them in `warnings`. An
+Engrave emits a Fill sweep by default; `settings.strategy` may store `"fill"` or
+`"raster"` with its matching `settings.fill`/`settings.raster` block, and every operation
+takes shapes and images alike. A Raster burns its images as pictures and rasterizes its
+shape members first; one with nothing to burn warns and emits no strokes. A
+preview feed move carrying `S0` is an overscan run, not a cut path.
+
+`export_pes` writes a Brother PES embroidery file: every
 shape of every visible operation, one colour block per operation in document order. A shape
 that has a fill is filled first: `fill` names the standard stitch (`tatami`, the default,
 `split-satin`, `cross`, `open`, or `none` to leave fills out), `fill_spacing` the distance
@@ -65,10 +75,11 @@ default 2.5), `line_width` (mm, the line width of shapes that carry none), `sati
 (mm along the line between satin stitches, 0.2–5, default 0.4), `hoop` (`[width,
 height]` in mm, default `[100, 100]`; a design that does not fit is refused and no file is
 written), `lock_stitches` (default true), `travel` (`trim` or `jump` between contours) and
-`label` (the design name, default the file name). Underlay and thread colours are not
-written:
-the result lists the colour `blocks` in sewing order and says what was left out in
-`warnings` (see [`formats/pes.md`](formats/pes.md)). For example, `command_execute` accepts
+`label` (the design name, default the file name). The format omits underlay and thread
+colours. The result lists the colour `blocks` in sewing order and says what was left out in
+`warnings` (see [`formats/pes.md`](formats/pes.md)).
+
+For example, `command_execute` accepts
 `{"command":"shape.add-rect","params":{"x":0,"y":0,"width":5,"height":5}}`;
 see `crates/engine/src/lib.rs` for the complete serde-tagged command set. Undo and redo
 accept `{"command":"edit.undo"}` and `{"command":"edit.redo"}`.
@@ -312,11 +323,11 @@ produces a response with `id: null`. No request may abort the session on a bad p
 | `kerf.apply` | `{width_mm}` | `{width_mm}` |
 | `export.svg` | `{path, artwork?}` | `{path}`. Set `artwork: true` for a page-sized artwork SVG with visual stroke widths and unassigned paths; hidden shapes, hidden contours and guide-only shapes are left out. The default exports production geometry. |
 | `export.dxf` | `{path}` | `{path}` |
-| `export.gcode` | `{path, feed?, power?, engrave_power?, passes?, ramp?, mode?}` | `{path}` |
+| `export.gcode` | `{path, feed?, power?, engrave_power?, passes?, ramp?, mode?}` | `{path, warnings: [..]}` |
 | `export.pes` | `{path, stitch_length?, line_width?, satin_spacing?, fill?: "tatami"\|"split-satin"\|"cross"\|"open"\|"none", fill_spacing?, fill_angle?, fills?: [{colour, fill, spacing?, angle?}], hoop?: [w, h], lock_stitches?, travel?: "trim"\|"jump", label?}` | `{path, stitches, width_mm, height_mm, hoop: [w, h], satin_contours, running_contours, filled_shapes, blocks: [{operation, colour, palette_index, stitches, filled_shapes, fill}], warnings: [..]}` |
 | `tile.run` | `{path, sheet_w, sheet_h, overlap, marks?}` | `{tiles: n}` |
 | `tile.preview` | `{path, sheet_w, sheet_h, overlap, columns?, scale?, marks?}` | `{path, tiles: n}` |
-| `machines.list` | `{}` | array of machines: `{id, name, vendor, protocol, support, usb, firmware, cut_width_mm, cut_length_mm, media_width_mm, mats, tool_holders, tools, max_force_gf, force{min,max,unit}, speed{min,max,unit}, roll_feed, bluetooth, regmarks, quad_regmarks, overcut, multi_pass, notes}` (`null` = undocumented) |
+| `machines.list` | `{}` | array of machines: `{id, name, vendor, protocol, stock_surface, preparation_mat_group, make_export, make_connections, support, usb, firmware, cut_width_mm, cut_length_mm, media_width_mm, mats, tool_holders, tools, max_force_gf, force{min,max,unit}, speed{min,max,unit}, roll_feed, bluetooth, regmarks, quad_regmarks, overcut, multi_pass, notes}` (`null` = undocumented or unset) |
 | `machine.capabilities` | `{model}` | that machine's full capabilities row |
 | `machine.dry_run` | `{model, media?, force?, speed?, tool?, holder?, depth?, passes?, overcut?, mat?, media_size?: [w, l], pen?, track_enhancing?, bbox?, regmarks?: {width, length, x, y, search?, quad?}, order?: "none"\|"speed"\|"roller", interior_first?, closed_overcut?, mirror?, weld?, layers?: [{layer, skip?, holder?, passes?, force?, speed?}], path?}` | `{model, protocol, commands, bytes, bbox_mm, registration_wait, order, interior_first, closed_overcut_mm, mirror, weld, operations: [{layer, holder, passes, force, speed, paths}], truncated, transcript: [..], path}` |
 | `export.pdf` | `{path}` | `{path}` |
@@ -398,14 +409,19 @@ key. `shapes.set-production` assigns the selected IDs to a matching operation wh
 default the smallest that fits the largest piece), `mat_free` (roll feed: length reported
 with roller margins and the minimum length), `copies` (1–100), `spacing_mm` (0–100, default
 3), `nest` (skyline packing, big pieces first; off is Cricut's down-the-mat columns),
-`rotation_step_deg` (0 or 1–180, default 90; at most 36 angles), `mirror_on` / `mirror_off`
+`algorithm` (`bounding-box` default, or `voxel`: each piece's outline rasterised on a
+`voxel_mm` grid, 0.1–10, default 1, so concave pieces use one another's gaps and spacing is
+kept from the real outline; needs `nest`), `rotation_step_deg` (0 or 1–180, default 90; at
+most 36 angles), `mirror_on` / `mirror_off`
 (mat indices; iron-on, HTV and Infusible Ink materials mirror automatically), `page`
 (`width_mm`, `height_mm` default US Letter; `marks` `silhouette`/`cricut`/`four-corner`;
 `mark_length_mm` 20, `mark_thickness_mm` 0.5, `mark_inset_mm` 15.9). Pieces are grouped onto
 mats by print-then-cut / material / colour. A piece too big for the mat (or for the machine's
 Print Then Cut maximum) is an error naming the shape and the limit. Mat coordinates are mm
 from the top-left of the cut area, y down the mat; each placement carries its
-document → mat `transform`.
+document → mat `transform`. Each mat reports the `algorithm` that actually placed its pieces:
+`voxel`, `bounding-box` (also when voxel packing could not place a group: every mat of that
+group falls back), or `null` for the column layout.
 
 **Job options**: `mats` (above), `cut_by` (`operation`, `line-color`, `fill-color`, `layer`),
 `groups` (`[{key, tool 1|2, enabled, passes?, overcut_mm?}]` per group key), `order`
@@ -423,7 +439,7 @@ and `path`; Print Then Cut mats also carry their `registration` marks.
 dpi?}` plus the print options; PDF is one page per sheet at actual size; PNG is one file per
 sheet (`-NN` suffix when there are several, 50–1200 dpi).
 
-The desktop app's `--control` socket also answers two window methods the headless session
+The desktop app's `--control` socket also answers four window methods the headless session
 cannot (legacy envelope only):
 
 | Method | Params | Result |
@@ -431,6 +447,7 @@ cannot (legacy envelope only):
 | `app.screenshot` | `{path}` | `{path, size: [w, h]}`: the next painted frame as a PNG |
 | `app.select` | `{ids}` | `{selected}`: sets the canvas selection (unknown ids are dropped) |
 | `app.view` | `{kerf_preview?, theme?}` | `{kerf_preview, theme}`: turns the kerf preview on or off and sets the theme (`light`/`dark`) |
+| `ui.find` | `{name, role?, within?, index?}` | `{name, role, rect, enabled, focused, …}`: `rect` is `[left, top, width, height]` in window points, or null when the control has no bounds; the control the window reports to assistive technology, by its accessible name; `role` is an AccessKit role name and `within` an ancestor's name. Ambiguous or missing matches are an error naming why. |
 
 Every socket request is handed to the window, which runs it on its next frame. With the
 screen locked or the window minimized or covered no frames run, so the socket waits at most
@@ -447,8 +464,8 @@ the recent-files list, as File › Open and Save do.
 
 ## Cutting machines
 
-`machines_list` returns every registry row (`crates/machine/machines.toml`, see
-`docs/machine-architecture.md`), including Cricut slots marked `unsupported`;
+`machines_list` returns every row from the shared
+[`craft-machine` registry](machine-architecture.md#parts), including Cricut slots marked `unsupported`;
 `machine_capabilities` returns one. Force/speed are in the machine's own units
 (`force.unit` / `speed.unit`). `machine_dry_run` encodes the
 current document for one model and returns the transcript (first 5000 commands; `truncated`
@@ -498,7 +515,9 @@ imports without those parts; what was skipped is printed to the server's stderr 
 document coordinates (y down) and holes negative. `image_remove_background` flood-fills
 from the border through colours within `tolerance` % of the border's dominant colour and
 makes them transparent. The underlying engine commands are `image.place`, `image.remove`,
-`image.set-bounds {id, x, y, width, height}`, `image.trace` and `image.remove-background`,
+`image.fit-board {id}` (centre and fit the entire image on the main board using its pixel aspect ratio),
+`image.set-bounds {id, x, y, width, height, rotation_deg?}`, `image.trace` and
+`image.remove-background`,
 all reachable through `command_execute` too.
 
 `export_pdf` writes one vector page the size of the board (cut red, engrave blue; placed
@@ -508,10 +527,18 @@ JPEG at `dpi` (render capped at 64 million pixels).
 
 ### Explicit hardware engine commands
 
+On the desktop control socket, send each hardware command as a standalone request. Hardware commands inside a JSON-RPC batch return an error. Other batch entries keep their usual behavior.
+
+The editor must accept a job before the frame timeout. A request that times out before acceptance cannot start later. An accepted job uses the document as it appeared at acceptance and runs on the connection thread. Wait for its final reply, which can take longer than the frame timeout. The editor checks for cancellation before dispatch and again before submitting the job to the driver. Once submitted, cancellation can stop the wait but cannot guarantee that the cutter will stop moving. If the client disconnects, check the cutter before retrying. Linux paired-device inventory needs no editor frame.
+
 `hardware.devices` enumerates connected cutter-vendor USB descriptors.
 `hardware.cut` takes `model` (catalog id), `location` (from discovery), `mat`,
 `force`, `speed`, optional AutoBlade `depth` (0–10), `tool`, `draw`, `holder`, `passes`, `mirror`, optional `bluetooth` ({`address`, `channel`, `ble`}, BLE on Linux and macOS, or experimental Classic RFCOMM on Linux), and `send` (defaults false). Matless jobs are bounded by the document board size. False validates visible document
 paths; **true physically submits the cut**. These commands do not change document
 history. USB requires the engine `usb` feature (enabled by the desktop).
 
-A BLE send on macOS returns after the cutter stops reporting busy, with `finished` true, or false if the cutter did not confirm that (it reported no media, the link failed, or 30 seconds passed after its last busy answer without a steady ready one). `hardware.bluetooth_devices` lists recognized BLE cutters without sending a job: the paired ones on Linux, the ones advertising nearby on macOS (a scan of about five seconds).
+With a Bluetooth-enabled Linux desktop running `--control`, use the MCP bridge to that desktop. The standalone CLI lacks the Bluetooth backend. On the desktop, `hardware.bluetooth_classic_devices` lists recognized paired cutters with a serial port service. Each entry in `bluetooth_devices` contains `location`, `model` and `name`. Use the location as the Classic address. Discovery does not open a port or determine the RFCOMM channel.
+
+On macOS and the Windows preview, a BLE send returns `finished: true` only after seeing a busy or paused cutter followed by three consecutive ready replies. A very short job can finish between polls and remain unconfirmed. If the link fails, media unloads, the wait is cancelled or the status stays unsettled for 30 seconds since the last activity, the reply includes `finished: false` and a reason in `completion_error`. Windows also limits the wait to 15 minutes. The bytes have already been sent. Check the cutter before retrying. Cancelling the wait does not guarantee that the cutter has stopped.
+
+`hardware.bluetooth_devices` lists recognized BLE cutters without sending a job: the paired ones on Linux, the ones advertising nearby on macOS (a scan of about five seconds).

@@ -4,7 +4,7 @@
 //!      [--line-width MM] [--satin-spacing MM] [--fill STITCH] [--fill-spacing MM]
 //!      [--fill-angle DEG] [--fill-for COLOUR=STITCH[,SPACING[,ANGLE]]]... --export OUT`
 
-use super::pipeline::{self, ExportProfiles, PipelineError, Tiling};
+use super::pipeline::{self, ExportOptions, PipelineError, Tiling};
 use stencilcraft_embroidery::EmbroiderySettings;
 use stencilcraft_gcode::GcodeSettings;
 
@@ -13,6 +13,8 @@ pub struct RunRequest {
     pub kerf_mm: Option<f64>,
     pub tiling: Option<Tiling>,
     pub export: Option<String>,
+    /// `--preview`: print the parsed per-operation G-code summary (`.gcode` only).
+    pub preview: bool,
     pub overlap: f64,
     /// `--tile-prefix`, wherever it appears on the command line: the tiling block
     /// itself may be introduced before or after it.
@@ -39,6 +41,7 @@ impl Default for RunRequest {
             kerf_mm: None,
             tiling: None,
             export: None,
+            preview: false,
             overlap: 0.0,
             tile_prefix: None,
             tile_marks: false,
@@ -125,6 +128,10 @@ impl RunRequest {
                     if let Some(t) = req.tiling.as_mut() {
                         t.marks = true;
                     }
+                    advance = 1;
+                }
+                "--preview" => {
+                    req.preview = true;
                     advance = 1;
                 }
                 "--overlap" => {
@@ -260,6 +267,9 @@ impl RunRequest {
                     );
                     println!("       --dpi N (PNG/JPEG exports; 300, 600, 1200 …)");
                     println!(
+                        "       --preview (print the parsed per-operation G-code summary; .gcode only)"
+                    );
+                    println!(
                         "       --stitch-length MM --hoop WxH --no-lock-stitches --line-width MM --satin-spacing MM (PES embroidery exports)"
                     );
                     println!(
@@ -297,6 +307,20 @@ impl RunRequest {
             return Err(PipelineError::User(
                 "run: --export OUT is required".to_string(),
             ));
+        }
+        if req.preview {
+            if req.tiling.is_some() {
+                return Err(PipelineError::User(
+                    "--preview applies to a single .gcode export, not a tiled export".to_string(),
+                ));
+            }
+            let (kind, _) =
+                pipeline::ExportKind::from_filename(req.export.as_deref().unwrap_or_default());
+            if !matches!(kind, pipeline::ExportKind::Gcode) {
+                return Err(PipelineError::User(
+                    "--preview applies to a single .gcode export".to_string(),
+                ));
+            }
         }
         if let Some(t) = req.tiling.as_mut() {
             // An explicit `--tile-prefix` wins; otherwise tile names hang off the
@@ -367,14 +391,15 @@ fn parse_count(flag: &str, value: &str) -> Result<u32, PipelineError> {
 pub fn execute(req: RunRequest) -> Result<(), String> {
     let input = req.input.clone().unwrap_or_default();
     let export = req.export.clone().unwrap_or_default();
-    let mut profiles = ExportProfiles {
+    let mut export_options = ExportOptions {
+        preview: req.preview,
         gcode: req.gcode,
         dpi: req.dpi,
         embroidery: req.embroidery,
     };
-    if profiles.embroidery.label.is_empty() {
+    if export_options.embroidery.label.is_empty() {
         // The machine lists the design under this name: the export's file stem.
-        profiles.embroidery.label = std::path::Path::new(&export)
+        export_options.embroidery.label = std::path::Path::new(&export)
             .file_stem()
             .and_then(std::ffi::OsStr::to_str)
             .unwrap_or_default()
@@ -385,17 +410,20 @@ pub fn execute(req: RunRequest) -> Result<(), String> {
         let effect = engine.run(command).map_err(|e| format!("--command: {e}"))?;
         println!("{}", serde_json::to_string(&effect).unwrap_or_default());
     }
-    let reports = pipeline::run_pipeline(
+    let output = pipeline::run_pipeline(
         &engine.doc,
         req.kerf_mm,
         &req.kerf_options,
         req.tiling.as_ref(),
         &export,
-        &profiles,
+        &export_options,
     )
     .map_err(|e| e.to_string())?;
-    for r in reports {
+    for r in output.lines {
         println!("{r}");
+    }
+    for warning in output.warnings {
+        eprintln!("warning: {}", pipeline::sanitize_line(&warning));
     }
     Ok(())
 }
@@ -727,5 +755,32 @@ mod tests {
         assert_eq!(tiling.sheet_h, 600.0);
         assert_eq!(tiling.overlap, 12.5);
         assert_eq!(tiling.prefix, "tiles/out");
+    }
+
+    #[test]
+    fn preview_flag_parses_and_requires_gcode() {
+        let ok = RunRequest::parse(&args(&[
+            "--in",
+            "a.stencilcraft",
+            "--export",
+            "out.gcode",
+            "--preview",
+        ]))
+        .unwrap();
+        assert!(ok.preview);
+        let plain = RunRequest::parse(&args(&["--in", "a", "--export", "b.gcode"])).unwrap();
+        assert!(!plain.preview);
+        let bad = RunRequest::parse(&args(&["--in", "a", "--export", "b.svg", "--preview"]));
+        assert!(matches!(bad, Err(PipelineError::User(ref m)) if m.contains(".gcode")));
+        let tiled = RunRequest::parse(&args(&[
+            "--in",
+            "a",
+            "--export",
+            "b.gcode",
+            "--tile-sheet",
+            "400x600",
+            "--preview",
+        ]));
+        assert!(matches!(tiled, Err(PipelineError::User(ref m)) if m.contains(".gcode")));
     }
 }

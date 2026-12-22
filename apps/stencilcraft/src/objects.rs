@@ -37,11 +37,18 @@ fn limits() -> craft_objects::Limits {
 }
 
 fn publish(handle: &ClipboardHandle, clip: Clip, svg: Option<String>) -> Result<(), String> {
-    let data = write::encode(&clip)?;
-    if data.len() as u64 > craft_platform::clipboard::ClipboardLimits::DEFAULT.app_bytes {
-        return Err(t("The selection is too large for the clipboard."));
+    let mut items = Vec::new();
+    let mut bundle_error = None;
+    match write::encode(&clip) {
+        Ok(data) => {
+            if data.len() as u64 <= craft_platform::clipboard::ClipboardLimits::DEFAULT.app_bytes {
+                items.push(ClipItem::custom(craft_objects::MIME, data));
+            } else {
+                bundle_error = Some(t("The selection is too large for the clipboard."));
+            }
+        }
+        Err(reason) => bundle_error = Some(reason),
     }
-    let mut items = vec![ClipItem::custom(craft_objects::MIME, data)];
     if let Some(svg) = svg {
         items.push(ClipItem::custom(SVG, svg.as_bytes()));
         items.push(ClipItem::Text(svg.into()));
@@ -50,6 +57,9 @@ fn publish(handle: &ClipboardHandle, clip: Clip, svg: Option<String>) -> Result<
         let pixels = stencilcraft_raster::image_pixels(image).map_err(|e| e.to_string())?;
         let png = craft_raster_codecs::common::encode_png(&pixels).map_err(|e| e.to_string())?;
         items.push(ClipItem::custom(PNG, png));
+    }
+    if items.is_empty() {
+        return Err(bundle_error.unwrap_or_else(|| t("Nothing visible to copy.")));
     }
     match handle
         .copy(Some(Arc::new(clip)), &items)
@@ -64,11 +74,37 @@ fn receive(handle: &ClipboardHandle) -> Result<(Clip, bool), String> {
     if let Some(native) = handle.own_copy::<Clip>() {
         return Ok(((*native).clone(), false));
     }
-    let flavor = handle
+    let mut bundle_error = None;
+    if let Some(flavor) = handle
         .read(&[craft_objects::MIME])
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| t("No Craft artwork on the clipboard."))?;
-    read::decode(&flavor.data)
+    {
+        match read::decode(&flavor.data) {
+            Ok(decoded) => return Ok(decoded),
+            Err(reason) => bundle_error = Some(reason),
+        }
+    }
+    if let Some(flavor) = handle.read(&[SVG]).map_err(|e| e.to_string())?
+        && let Ok(doc) = stencilcraft_import::import_bytes(
+            &flavor.data,
+            "clipboard.svg",
+            &stencilcraft_import::ImportOptions::default(),
+        )
+        && let Ok(clip) = Clip::artwork(doc)
+    {
+        return Ok((clip, false));
+    }
+    if let Some(flavor) = handle.read(&[PNG]).map_err(|e| e.to_string())?
+        && let Ok(doc) = stencilcraft_import::import_bytes(
+            &flavor.data,
+            "clipboard.png",
+            &stencilcraft_import::ImportOptions::default(),
+        )
+        && let Ok(clip) = Clip::artwork(doc)
+    {
+        return Ok((clip, false));
+    }
+    Err(bundle_error.unwrap_or_else(|| t("No Craft artwork on the clipboard.")))
 }
 
 impl StencilApp {
@@ -85,43 +121,39 @@ impl StencilApp {
         }
     }
 
+    fn selected_image_ids(&self) -> Vec<u64> {
+        let mut ids = self.selected_images.clone();
+        if let Some(id) = self.selected_image
+            && !ids.contains(&id)
+        {
+            ids.push(id);
+        }
+        ids
+    }
+
     fn try_copy_objects(&mut self, cut: bool) -> Result<(), String> {
-        let image_id = self
-            .selected_image
-            .filter(|_| self.selected_shapes.is_empty());
-        let clip = if let Some(id) = image_id {
-            let image = self
-                .engine
-                .doc
-                .get_image(id)
-                .ok_or_else(|| t("No selected image."))?;
-            let mut doc = Document::default();
-            doc.push_image(image.clone()).map_err(|e| e.to_string())?;
-            Clip::artwork(doc).map_err(|e| e.to_string())?
-        } else {
-            if self.selected_shapes.is_empty() {
-                return Ok(());
-            }
-            self.engine
-                .clipboard_snapshot(&self.selected_shapes)
-                .map_err(|e| e.to_string())?
-        };
+        let image_ids = self.selected_image_ids();
+        if self.selected_shapes.is_empty() && image_ids.is_empty() {
+            return Ok(());
+        }
+        let clip = self
+            .engine
+            .clipboard_snapshot_objects(&self.selected_shapes, &image_ids)
+            .map_err(|e| e.to_string())?;
         if let Some(handle) = &self.object_clipboard {
-            publish(
-                handle,
-                clip.clone(),
-                if image_id.is_none() {
-                    self.selection_svg()
-                } else {
-                    None
-                },
-            )?;
+            let svg = (!self.selected_shapes.is_empty())
+                .then(|| self.selection_svg())
+                .flatten();
+            publish(handle, clip.clone(), svg)?;
         }
         self.engine.use_clipboard(clip);
         if cut {
             // Do not remove anything until the destination accepted the copy.
-            let command = if let Some(id) = image_id {
-                Command::ImageRemove { id }
+            let command = if !image_ids.is_empty() {
+                Command::ObjectsRemove {
+                    shape_ids: self.selected_shapes.clone(),
+                    image_ids,
+                }
             } else {
                 Command::Document(DocumentCommand::ClipboardCut {
                     ids: self.selected_shapes.clone(),
@@ -129,10 +161,8 @@ impl StencilApp {
             };
             self.run_command_result(command)
                 .map_err(|e| e.to_string())?;
-            if image_id.is_some() {
-                self.selected_image = None;
-                self.selected_images.clear();
-            }
+            self.selected_image = None;
+            self.selected_images.clear();
             self.retain_valid_selection();
         } else {
             self.status = "copied".into();
@@ -154,24 +184,34 @@ impl StencilApp {
                 }
             }
         }
+        let images_before: std::collections::BTreeSet<u64> =
+            self.engine.doc.images.iter().map(|i| i.id).collect();
         let offset_mm = 80. * self.screen_px_mm();
-        match self.run_command_result(Command::Document(DocumentCommand::ClipboardPaste {
-            mode,
-            offset_mm,
-        })) {
-            Ok(Effect::ShapesAdded { ids }) => {
-                self.path_selection = Default::default();
-                self.selected_image = None;
-                self.selected_images.clear();
-                self.select_exact(ids);
-            }
-            Ok(Effect::ImageAdded { id }) => {
-                self.set_selection([]);
-                self.selected_image = Some(id);
-                self.selected_images = vec![id];
-            }
-            _ => return,
+        let pasted_shapes =
+            match self.run_command_result(Command::Document(DocumentCommand::ClipboardPaste {
+                mode,
+                offset_mm,
+            })) {
+                Ok(Effect::ShapesAdded { ids }) => ids,
+                Ok(Effect::ImageAdded { .. }) => Vec::new(),
+                _ => return,
+            };
+        let pasted_images: Vec<u64> = self
+            .engine
+            .doc
+            .images
+            .iter()
+            .map(|i| i.id)
+            .filter(|id| !images_before.contains(id))
+            .collect();
+        self.path_selection = Default::default();
+        if !pasted_shapes.is_empty() {
+            self.select_exact(pasted_shapes);
+        } else {
+            self.set_selection([]);
         }
+        self.selected_image = pasted_images.last().copied();
+        self.selected_images = pasted_images;
         if simplified {
             self.status =
                 t("Pasted compatible artwork. Some objects or styling were simplified or omitted.");

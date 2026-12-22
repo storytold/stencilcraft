@@ -605,6 +605,15 @@ impl Engine {
         snapshot(self, ids, "clipboard.copy")
     }
 
+    /// A native clipboard snapshot of shapes, whole groups, and placed images together.
+    pub fn clipboard_snapshot_objects(
+        &self,
+        shape_ids: &[u64],
+        image_ids: &[u64],
+    ) -> Result<Clip, EngineError> {
+        snapshot_objects(self, shape_ids, image_ids, "clipboard.copy")
+    }
+
     pub fn use_clipboard(&mut self, clip: Clip) {
         self.document_state.clipboard = Some(clip);
     }
@@ -1891,53 +1900,83 @@ fn copy(engine: &mut Engine, ids: &[u64], command: &str) -> Result<usize, Engine
 }
 
 fn snapshot(engine: &Engine, ids: &[u64], command: &str) -> Result<Clip, EngineError> {
+    snapshot_objects(engine, ids, &[], command)
+}
+
+fn snapshot_objects(
+    engine: &Engine,
+    ids: &[u64],
+    image_ids: &[u64],
+    command: &str,
+) -> Result<Clip, EngineError> {
     let doc = &engine.doc;
-    let ids = unique_ids(ids, command)?;
-    if ids.len() > MAX_CLIPBOARD_SHAPES {
-        return Err(invalid(format!(
-            "{command}: at most {MAX_CLIPBOARD_SHAPES} shapes at a time"
-        )));
+    if ids.is_empty() && image_ids.is_empty() {
+        return Err(invalid(format!("{command}: nothing selected")));
     }
-    if let Some(id) = ids.iter().find(|id| doc.get_shape(**id).is_none()) {
-        return Err(invalid(format!("{command}: no shape has id {id}")));
+    let (shapes, groups) = if ids.is_empty() {
+        (Vec::new(), Vec::new())
+    } else {
+        let ids = unique_ids(ids, command)?;
+        if ids.len() > MAX_CLIPBOARD_SHAPES {
+            return Err(invalid(format!(
+                "{command}: at most {MAX_CLIPBOARD_SHAPES} shapes at a time"
+            )));
+        }
+        if let Some(id) = ids.iter().find(|id| doc.get_shape(**id).is_none()) {
+            return Err(invalid(format!("{command}: no shape has id {id}")));
+        }
+        let selected: BTreeSet<u64> = ids.iter().copied().collect();
+        let shapes: Vec<_> = doc
+            .shapes()
+            .filter(|s| selected.contains(&s.id))
+            .map(|s| (doc.layer_of_shape(s.id), s.clone()))
+            .collect();
+        let whole: BTreeSet<u64> = doc
+            .groups
+            .iter()
+            .filter(|g| {
+                let members = doc.group_shapes(g.id);
+                !members.is_empty() && members.iter().all(|s| selected.contains(s))
+            })
+            .map(|g| g.id)
+            .collect();
+        let groups = doc
+            .groups
+            .iter()
+            .filter(|g| whole.contains(&g.id))
+            .map(|g| Group {
+                children: g
+                    .children
+                    .iter()
+                    .copied()
+                    .filter(|c| match c {
+                        GroupChild::Shape(s) => selected.contains(s),
+                        GroupChild::Group(g) => whole.contains(g),
+                    })
+                    .collect(),
+                ..g.clone()
+            })
+            .collect();
+        (shapes, groups)
+    };
+    let mut seen_images = BTreeSet::new();
+    for &id in image_ids {
+        if doc.get_image(id).is_none() {
+            return Err(invalid(format!("{command}: no image has id {id}")));
+        }
+        seen_images.insert(id);
     }
-    let selected: BTreeSet<u64> = ids.iter().copied().collect();
-    let shapes: Vec<_> = doc
-        .shapes()
-        .filter(|s| selected.contains(&s.id))
-        .map(|s| (doc.layer_of_shape(s.id), s.clone()))
-        .collect();
-    let whole: BTreeSet<u64> = doc
-        .groups
+    let images: Vec<_> = doc
+        .images
         .iter()
-        .filter(|g| {
-            let members = doc.group_shapes(g.id);
-            !members.is_empty() && members.iter().all(|s| selected.contains(s))
-        })
-        .map(|g| g.id)
-        .collect();
-    let groups = doc
-        .groups
-        .iter()
-        .filter(|g| whole.contains(&g.id))
-        .map(|g| Group {
-            children: g
-                .children
-                .iter()
-                .copied()
-                .filter(|c| match c {
-                    GroupChild::Shape(s) => selected.contains(s),
-                    GroupChild::Group(g) => whole.contains(g),
-                })
-                .collect(),
-            ..g.clone()
-        })
+        .filter(|img| seen_images.contains(&img.id))
+        .cloned()
         .collect();
     Ok(Clip {
         source_engine: Some(engine.instance_id()),
         shapes,
         groups,
-        images: Vec::new(),
+        images,
     })
 }
 

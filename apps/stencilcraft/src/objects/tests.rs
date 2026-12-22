@@ -362,3 +362,74 @@ fn empty_contours_are_pruned_only_from_the_portable_selection() {
     assert_eq!(native.shapes().count(), 2);
     assert_eq!(native.groups().len(), 1);
 }
+
+#[test]
+fn mixed_shape_and_multi_image_copy_cut_paste_round_trips_in_one_undo() {
+    let mut app = sample();
+    let host = handle(&mut app);
+    let pixels = stencilcraft_raster::decode(fixtures::PNG_1X1).unwrap();
+    let mut img1 = stencilcraft_raster::place(&pixels, "a.png", 72.).unwrap();
+    img1.x_mm = 2.;
+    let mut img2 = stencilcraft_raster::place(&pixels, "b.png", 72.).unwrap();
+    img2.x_mm = 20.;
+    let id1 = app.engine.doc.push_image(img1).unwrap();
+    let id2 = app.engine.doc.push_image(img2).unwrap();
+    app.selected_shapes = vec![1];
+    app.selected_images = vec![id1, id2];
+    app.selected_image = Some(id2);
+
+    app.clipboard_cut();
+    assert_eq!(app.engine.doc.shape_count(), 0, "{}", app.status);
+    assert!(app.engine.doc.images.is_empty());
+    assert!(app.selected_shapes.is_empty());
+    assert!(app.selected_images.is_empty());
+    assert!(app.selected_image.is_none());
+
+    // Single undo restores both shape and both images.
+    assert!(app.engine.undo());
+    assert_eq!(app.engine.doc.shape_count(), 1);
+    assert_eq!(app.engine.doc.images.len(), 2);
+
+    // Portable bundle carries the shape and both images.
+    let data = host.read(&[craft_objects::MIME]).unwrap().unwrap().data;
+    let (portable, _) = read::decode(&data).unwrap();
+    assert_eq!(portable.shapes().count(), 1);
+    assert_eq!(portable.images().len(), 2);
+
+    // Paste adds and selects both the shape and both images.
+    app.clipboard_paste(PasteMode::InPlace);
+    assert_eq!(app.engine.doc.shape_count(), 2);
+    assert_eq!(app.engine.doc.images.len(), 4);
+    assert_eq!(app.selected_shapes.len(), 1);
+    assert_eq!(app.selected_images.len(), 2);
+    assert_eq!(app.selected_image, app.selected_images.last().copied());
+}
+
+#[test]
+fn paste_falls_back_to_svg_and_png_when_craft_objects_is_absent_or_invalid() {
+    let mut app = StencilApp::new(None);
+    let host = handle(&mut app);
+
+    // SVG-only clipboard (with an invalid Craft Objects flavor beside it).
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="20mm" viewBox="0 0 40 20"><rect x="2" y="3" width="10" height="8"/></svg>"#;
+    assert_eq!(
+        host.offer(&[
+            ClipItem::custom(craft_objects::MIME, vec![1u8, 2, 3]),
+            ClipItem::custom(SVG, svg.as_slice()),
+        ])
+        .unwrap(),
+        Written::Written
+    );
+    app.clipboard_paste(PasteMode::InPlace);
+    assert_eq!(app.engine.doc.shape_count(), 1, "{}", app.status);
+
+    // PNG-only clipboard.
+    assert_eq!(
+        host.offer(&[ClipItem::custom(PNG, fixtures::PNG_1X1)])
+            .unwrap(),
+        Written::Written
+    );
+    app.clipboard_paste(PasteMode::InPlace);
+    assert_eq!(app.engine.doc.images.len(), 1, "{}", app.status);
+    assert_eq!(app.selected_images.len(), 1);
+}

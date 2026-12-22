@@ -3446,7 +3446,10 @@ impl StencilApp {
     /// Copy the selected shapes or image to the clipboard (Craft Objects + SVG/PNG when
     /// available, falling back to plain SVG + in-app clipboard in headless tests).
     fn copy_selection_to_clipboard(&mut self, ctx: &egui::Context) {
-        if self.selected_shapes.is_empty() && self.selected_image.is_none() {
+        if self.selected_shapes.is_empty()
+            && self.selected_image.is_none()
+            && self.selected_images.is_empty()
+        {
             return;
         }
         if self.object_clipboard.is_none()
@@ -3461,7 +3464,10 @@ impl StencilApp {
 
     /// Cut the selected shapes or image to the clipboard.
     fn cut_selection_to_clipboard(&mut self, ctx: &egui::Context) {
-        if self.selected_shapes.is_empty() && self.selected_image.is_none() {
+        if self.selected_shapes.is_empty()
+            && self.selected_image.is_none()
+            && self.selected_images.is_empty()
+        {
             return;
         }
         if self.object_clipboard.is_none()

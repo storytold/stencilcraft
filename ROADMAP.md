@@ -102,6 +102,12 @@ Completed items should be marked here only when behavior is usable end-to-end.
 
 ## Progress log
 
+- 2026-12-22 — File › Export › Tiled SVG Sheets asks for the sheet width and height, the
+  overlap and the registration marks instead of always using 300 × 300 mm sheets (#342).
+  The dialog shows how many sheets the settings give, or why they cannot be tiled, before
+  anything is written, and the values last used are kept in the preferences. Measured by
+  unit tests of the export and of the dialog's accessibility tree; the window itself was
+  not run.
 - 2026-12-22 — Tiled export no longer leaves geometry out silently (#334): tiling covers
   the page, so shapes that extend past it are on no sheet, and the desktop status line,
   `run --tile-sheet`, `tile-preview`, `tile.run` and `tile.preview` now warn with the number

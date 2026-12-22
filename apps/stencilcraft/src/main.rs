@@ -120,6 +120,7 @@ mod print_marks;
 mod send_modes;
 mod sizing_templates;
 mod text_tool;
+mod tiled_export;
 mod tool_rail;
 mod trace_panel;
 #[cfg(target_arch = "wasm32")]
@@ -264,6 +265,8 @@ pub struct UserPrefs {
     pub gcode_preview_dim: f32,
     /// Profile settings apply straight away, without the shape-count question.
     pub suppress_profile_apply_confirm: bool,
+    /// File › Export › Tiled SVG Sheets: the sheet size, overlap and marks last used.
+    pub tiled_sheets: tiled_export::TiledSheetPrefs,
 }
 
 /// A profile Apply held behind the shape-count question: the settings to commit, how many
@@ -396,6 +399,7 @@ impl Default for UserPrefs {
             profiles_version: PROFILE_MODEL_VERSION,
             gcode_preview_dim: 0.35,
             suppress_profile_apply_confirm: false,
+            tiled_sheets: tiled_export::TiledSheetPrefs::default(),
         }
     }
 }
@@ -1977,6 +1981,8 @@ pub struct StencilApp {
     pub pending_quit: bool,
     /// File › Revert was requested while the active document has unsaved changes.
     pub pending_revert: bool,
+    /// File › Export › Tiled SVG Sheets, while its dialog is open.
+    pub tiled_export: Option<tiled_export::TiledExportDialog>,
     /// The user explicitly confirmed discarding unsaved changes before quitting.
     pub quit_confirmed: bool,
     /// File › New's dialog.
@@ -2528,6 +2534,7 @@ impl StencilApp {
             quit_requested: false,
             pending_quit: false,
             pending_revert: false,
+            tiled_export: None,
             quit_confirmed: false,
             new_doc: new_doc::NewDocState::default(),
             saved_document,
@@ -4474,6 +4481,7 @@ impl StencilApp {
             || self.tabs.pending_close_all
             || self.pending_quit
             || self.pending_revert
+            || self.tiled_export.is_some()
             || self.spelling.is_some()
             || self.about_open
             || self.design_file_reference.is_some()
@@ -5461,91 +5469,7 @@ impl StencilApp {
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
-            TopMenuAction::ExportTiledSvg => {
-                if let Some(dir) = self.picker.folder() {
-                    // Sheets carry registration marks: tiled jobs are assembled by hand.
-                    let options = stencilcraft_tiling::SheetOptions {
-                        sheet_w: 300.0,
-                        sheet_h: 300.0,
-                        overlap_mm: 10.0,
-                        marks: true,
-                    };
-                    let tiled =
-                        stencilcraft_kerf::apply_for_export(&self.engine.doc, &Default::default())
-                            .map_err(|e| e.to_string())
-                            .and_then(|working| {
-                                let past = stencilcraft_tiling::shapes_past_board(&working);
-                                stencilcraft_tiling::tile_document_with(&working, &options)
-                                    .map(|sheets| (sheets, past))
-                                    .map_err(|e| e.to_string())
-                            });
-                    match tiled {
-                        Ok((sheets, past)) => {
-                            let mut saved = 0usize;
-                            let mut failed = 0usize;
-                            let mut first_error: Option<String> = None;
-                            for (i, sheet_doc) in sheets.iter().enumerate() {
-                                let out_file = dir.join(format!("sheet_{:02}.svg", i + 1));
-                                let write_res =
-                                    stencilcraft_import::write_document(sheet_doc, "svg", 300.0)
-                                        .map_err(|e| e.to_string())
-                                        .and_then(|svg| {
-                                            std::fs::write(&out_file, svg)
-                                                .map_err(|e| format!("{}: {e}", out_file.display()))
-                                        });
-                                match write_res {
-                                    Ok(()) => saved += 1,
-                                    Err(err) => {
-                                        failed += 1;
-                                        if first_error.is_none() {
-                                            first_error = Some(err);
-                                        }
-                                    }
-                                }
-                            }
-                            // One page showing every sheet, so the job can be checked
-                            // without opening the sheets one by one.
-                            let preview_path = dir.join("preview.svg");
-                            let preview = stencilcraft_svg::export_tile_preview(
-                                &sheets,
-                                &stencilcraft_svg::TilePreviewOptions::default(),
-                            )
-                            .and_then(|svg| {
-                                std::fs::write(&preview_path, svg).map_err(|e| {
-                                    stencilcraft_svg::SvgError::Write(format!(
-                                        "{}: {e}",
-                                        preview_path.display()
-                                    ))
-                                })
-                            });
-                            self.status = match (failed, first_error, preview) {
-                                (0, _, Ok(())) => format!(
-                                    "exported {saved} tiled sheets and preview.svg to {}",
-                                    dir.display()
-                                ),
-                                (0, _, Err(e)) => format!(
-                                    "exported {saved} tiled sheets to {} (preview failed: {e})",
-                                    dir.display()
-                                ),
-                                (n, err, Ok(())) => format!(
-                                    "exported {saved} tiled sheets ({n} failed: {}) and preview.svg to {}",
-                                    err.as_deref().unwrap_or("write error"),
-                                    dir.display()
-                                ),
-                                (n, err, Err(e)) => format!(
-                                    "exported {saved} tiled sheets ({n} failed: {}) to {} (preview failed: {e})",
-                                    err.as_deref().unwrap_or("write error"),
-                                    dir.display()
-                                ),
-                            };
-                            if let Some(warning) = tiling_past_page_warning(past) {
-                                self.status = format!("{}. {warning}", self.status);
-                            }
-                        }
-                        Err(e) => self.status = format!("tiling error: {e}"),
-                    }
-                }
-            }
+            TopMenuAction::ExportTiledSvg => self.open_tiled_export(),
             TopMenuAction::Undo => self.perform_undo(),
             TopMenuAction::Redo => self.perform_redo(),
             TopMenuAction::Duplicate => self.duplicate_selection(),
@@ -9641,6 +9565,8 @@ impl eframe::App for StencilApp {
         }
         self.quit_question(ui);
         self.revert_question(ui);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.tiled_export_dialog(ui);
         self.new_document_dialog(ui);
         self.spelling_dialog(ui);
         contributors::about(ui, &mut self.about_open);

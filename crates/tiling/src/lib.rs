@@ -336,7 +336,7 @@ pub fn past_board_warning(doc: &Document) -> Option<String> {
     let count = shapes_past_board(doc);
     (count > 0).then(|| {
         format!(
-            "{count} shape(s) extend past the {} × {} mm page; tiling covers only the page, so the parts outside it are on no sheet (enlarge the page to include them)",
+            "{count} shape(s) extend past the {} × {} mm page; tiling covers only the page, so the parts outside it are on no sheet (move them onto the page or enlarge it)",
             doc.board.width_mm, doc.board.height_mm
         )
     })

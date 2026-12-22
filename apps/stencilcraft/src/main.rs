@@ -426,7 +426,7 @@ impl Settings for UserPrefs {
 fn tiling_past_page_warning(count: usize) -> Option<String> {
     (count > 0).then(|| {
         crate::i18n::t(
-            "Warning: {count} shape(s) extend past the page and their parts outside it are on no sheet. Enlarge the page to include them",
+            "Warning: {count} shape(s) extend past the page and their parts outside it are on no sheet. Move them onto the page or enlarge it",
         )
         .replace("{count}", &count.to_string())
     })

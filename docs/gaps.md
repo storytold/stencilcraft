@@ -53,8 +53,8 @@ clean-room posture for studying Silhouette Studio and Cricut Design Space.
    commands or calibrate a cutter. Tilings are capped at 4096 sheets. Tiling covers
    the page, not the artwork: geometry past the page edge is on no sheet. The desktop
    status line, the CLI and `tile.run`/`tile.preview` warn with the number of affected
-   shapes; still missing: an option to tile the artwork's bounds instead, and a sheet-size
-   choice in the desktop export (fixed at 300 × 300 mm).
+   shapes; still missing: an option to tile the artwork's bounds instead. The desktop
+   export asks for the sheet size, overlap and marks and shows the sheet count first.
 4. **G-code**: feed, cut and engrave power, repeated passes with an optional power
    ramp, and the `M4`/`M3` laser-mode switch are settable (`--feed`, `--power`,
    `--engrave-power`, `--passes`, `--ramp`, `--laser-mode`, and the same knobs on

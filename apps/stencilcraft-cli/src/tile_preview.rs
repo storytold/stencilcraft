@@ -100,5 +100,8 @@ pub fn execute(args: &[String]) -> Result<(), String> {
         "previewed {} sheets on one preview page: {output}",
         pieces.len()
     );
+    if let Some(warning) = stencilcraft_tiling::past_board_warning(&doc) {
+        eprintln!("warning: {warning}");
+    }
     Ok(())
 }

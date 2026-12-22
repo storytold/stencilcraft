@@ -363,7 +363,10 @@ impl Session {
                     std::fs::write(&tile_path, text)
                         .map_err(|e| ProtocolError::Bad(format!("{tile_path}: {e}")))?;
                 }
-                Ok(serde_json::json!({ "tiles": count }))
+                let warnings: Vec<String> = stencilcraft_tiling::past_board_warning(&working)
+                    .into_iter()
+                    .collect();
+                Ok(serde_json::json!({ "tiles": count, "warnings": warnings }))
             }
             "tile.preview" => {
                 let path = str_param(params, "path")?;
@@ -406,7 +409,10 @@ impl Session {
                 .map_err(|e| ProtocolError::Bad(e.to_string()))?;
                 std::fs::write(&path, text)
                     .map_err(|e| ProtocolError::Bad(format!("{path}: {e}")))?;
-                Ok(serde_json::json!({ "path": path, "tiles": pieces.len() }))
+                let warnings: Vec<String> = stencilcraft_tiling::past_board_warning(&working)
+                    .into_iter()
+                    .collect();
+                Ok(serde_json::json!({ "path": path, "tiles": pieces.len(), "warnings": warnings }))
             }
             "machines.list" => Ok(machines_json()),
             "machine.capabilities" => machine_capabilities(params),

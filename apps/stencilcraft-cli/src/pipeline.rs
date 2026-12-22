@@ -122,7 +122,10 @@ pub fn run_pipeline(
                     .map_err(|e| PipelineError::User(e.to_string()))?,
             )
         }
-        None => None,
+        None => stencilcraft_kerf::apply_for_export(doc, kerf_options)
+            .map_err(|e| PipelineError::User(e.to_string()))?
+            .into_owned()
+            .into(),
     };
     let working = compensated.as_ref().unwrap_or(doc);
 
@@ -136,7 +139,7 @@ pub fn run_pipeline(
             let text = rendered.gcode_text.as_deref().ok_or_else(|| {
                 PipelineError::User("--preview applies to a single .gcode export".to_string())
             })?;
-            let parsed = stencilcraft_gcode::preview::parse(text)
+            let parsed = stencilcraft_gcode::preview::parse_with_warnings(text, &rendered.warnings)
                 .map_err(|e| PipelineError::User(format!("--preview: {e}")))?;
             lines.extend(
                 parsed

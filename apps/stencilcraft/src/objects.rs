@@ -131,6 +131,7 @@ impl StencilApp {
                 .map_err(|e| e.to_string())?;
             if image_id.is_some() {
                 self.selected_image = None;
+                self.selected_images.clear();
             }
             self.retain_valid_selection();
         } else {
@@ -161,11 +162,13 @@ impl StencilApp {
             Ok(Effect::ShapesAdded { ids }) => {
                 self.path_selection = Default::default();
                 self.selected_image = None;
+                self.selected_images.clear();
                 self.select_exact(ids);
             }
             Ok(Effect::ImageAdded { id }) => {
                 self.set_selection([]);
                 self.selected_image = Some(id);
+                self.selected_images = vec![id];
             }
             _ => return,
         }

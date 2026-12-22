@@ -1,6 +1,6 @@
 # Driving cutting machines
 
-`stencilcraft-machine` encodes cut jobs for vinyl/craft cutters and, when asked
+The shared `craft-machine` driver encodes cut jobs for vinyl/craft cutters and, when asked
 explicitly, sends them. It covers the Silhouette/Graphtec family that speaks the
 ASCII GP-GL dialect over USB (vendor `0b4d`, plus `3844` for the CAMEO 5 Alpha
 line), professional Graphtec CE cutters, and any HP-GL or DMPL sign cutter (Roland,
@@ -35,7 +35,7 @@ architecture (CutJob, Capabilities, Protocol, Transport, DeviceRegistry) is in
 ## Machine catalog
 
 `stencilcraft-cli machines` (or `--json`, `show ID`, or MCP `machines_list` /
-`machine_capabilities`) prints this from `crates/machine/machines.toml`. `?` = not publicly documented. Force/speed are
+`machine_capabilities`) prints the built-in `craft-machine` catalog. `?` = not publicly documented. Force/speed are
 device steps; "panel" means the encoder never sends them.
 
 | id | Model | Dialect | USB | Cut W × L (mm) | Holders | Force | Speed | BT |
@@ -186,6 +186,11 @@ CAMEO 3: the same mat block, then `J t`, `!s,t`, `FXp,t`, `FE`, `FF` pair,
   a job without overrides is one operation as before. Overrides are validated against
   the machine like any job value (the error names the layer); an unknown layer is
   refused. The dry run shows each operation's holder, passes, force and speed.
+- **Laser dry run.** Machine › Dry Run (G-code) opens the G-code preview with the program
+  `Export G-code` would write: every laser operation's scan lines, rapids and beam
+  commands with their line numbers, plus the export warnings. The cutter dry run in the
+  Send tab (`cut`, `Encode dry run`) is a separate transcript with no laser operations in
+  it; a Fill square shown there would be one outline, which is not what the laser emits.
 - These job settings are applied by `apply_job_settings` in the job layer between
   two `validate` passes (the second checks the mirrored design still fits), so every
   protocol gets them; the desktop preview (`encode_cut`) applies them too.
@@ -242,7 +247,7 @@ the stock or work area you actually have.
 
 To add a desktop model using existing workflows, declare its stock surface, export
 handoff, supported direct connections, and optional preparation mat group in
-`crates/machine/machines.toml`. A machine with no direct connections gets file
+[the shared machine catalog](machine-architecture.md#parts). A machine with no direct connections gets file
 handoff. Define new mat sizes in `crates/layout/mat-groups.toml`. Each entry gives
 a nominal size and usable cutting area in millimetres. Both layout and the desktop
 read that catalog.
@@ -307,7 +312,7 @@ only; plotters get force/speed from the panel.
 
 The protocol code itself (job to command bytes, device queries, reply parsers) lives in
 craft-libs `craft-plotter` (Silhouette and plain GP-GL, HP-GL, DMPL) and in shared
-`craft-gcode` (G-code lines, Grbl real-time commands and replies). `crates/machine`
+`craft-gcode` (G-code lines, Grbl real-time commands and replies). `craft-machine`
 maps a `CutJob` and a machine's capabilities onto them, validates against `machines.toml`,
 and runs the send sessions over a transport. The `craft-plotter` README carries the same
 provenance record.

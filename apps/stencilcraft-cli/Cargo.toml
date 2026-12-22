@@ -10,6 +10,11 @@ description = "StencilCraft headless CLI: run/kerf/tile/export, MCP control mode
 name = "stencilcraft-cli"
 path = "src/main.rs"
 
+# Regenerates examples/phase6/raster-photo.stencilcraft and its G-code golden.
+[[bin]]
+name = "make-raster-photo"
+path = "src/bin/make-raster-photo.rs"
+
 [dependencies]
 craft-file-formats = { workspace = true }
 craft-jsonrpc = { workspace = true }
@@ -19,7 +24,6 @@ thiserror = { workspace = true }
 craft-raster-codecs = { workspace = true }
 stencilcraft-doc = { workspace = true }
 stencilcraft-geom = { workspace = true }
-stencilcraft-dxf = { workspace = true }
 stencilcraft-engine = { workspace = true }
 stencilcraft-machine = { workspace = true }
 stencilcraft-gcode = { workspace = true }

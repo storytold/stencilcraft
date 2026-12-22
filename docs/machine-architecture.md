@@ -1,8 +1,10 @@
 # Machine driver architecture
 
 StencilCraft drives cutters from any manufacturer through one vendor-neutral
-pipeline in `crates/machine`. A job is described once; a driver made of three
-independent parts turns it into bytes on a wire:
+pipeline in the shared `craft-machine` crate. The driver source files below live
+in craft-libs under `crates/machine`. StencilCraft’s `stencilcraft-machine` crate
+adapts document polylines, forwards transport features and hosts the browser
+diagnostic. The driver turns each job into bytes on the wire.
 
 ```
 CutJob ──validate(Capabilities)──▶ Protocol::encode ──▶ CutProgram ──▶ Protocol::send ──▶ Transport
@@ -45,8 +47,12 @@ value means *not publicly documented*; the validator treats it as "refuse"
 (force/speed → "set it on the panel"; cut width → "pass the media size"), never as
 "guess".
 
-**Adding a model is data, not code**: add a `[[machine]]` row with an existing
-`protocol`. Users can do the same without rebuilding: `--machines my.toml`
+Add a built-in model as a `[[machine]]` row in craft-libs, then update the
+craft-libs pin and copy the matching `machines.toml` to StencilCraft’s
+`crates/machine/`. The Linux USB access script reads that copy without Cargo.
+A test checks it against the catalog embedded in the driver.
+
+Users can add models without rebuilding. `--machines my.toml`
 (CLI) loads a file of the same shape on top of the built-in table; rows with an
 existing id replace it (e.g. tighter limits for a worn machine). Tables are
 checked on load (unique ids, hex USB ids, ordered ranges, positive dimensions)
@@ -85,6 +91,17 @@ trait Protocol {
 Placeholders for further languages (Roland CAMM-GL III extensions, Summa DM/PL,
 Mimaki, Brother ScanNCut) are added the same way: a new `ProtocolId`, an
 implementation, and rows in the table.
+
+### Laser output strategies (`stencilcraft-gcode`)
+
+A laser operation is a tool plus a strategy. `Line` traces each member contour. `Fill`
+sweeps the member regions into scan lines: an interval-anchored family at the operation's
+angle, optional cross hatch, serpentine direction, and overscan runs with the beam off
+(`S0`). `Raster` samples each member image's luminance at an SVG-independent millimetre
+interval into per-pixel power, with grayscale, threshold or dithering. The strategy is
+chosen per operation; an Engrave defaults to Fill and may store a Raster override with
+its own settings. Hostile parameters and work bounds are rejected before any bytes are
+written.
 
 ### `Transport` (`transport/`)
 
@@ -218,7 +235,10 @@ return `MachineError::Unsupported` rather than pretending.
 
 ## Safety
 
-- Dry run is the default everywhere. MCP has no send method at all.
+- Dry run is the default everywhere. MCP has no send method at all. The desktop's
+  Machine › Dry Run (G-code) shows the laser program the exporter writes (the same
+  `export_report` as Export and the preview); the Send tab's dry run shows only the
+  cutter protocol transcript.
 - `MachineDriver::send` validates against the capabilities before any byte goes
   out; the CLI's `--device` is the only deliberate real-send step.
 - The Silhouette session refuses to cut if the firmware names another known

@@ -28,7 +28,7 @@ Feature: Operation assignment
   @UI-01
   Scenario: adding geometry requires choosing its operation
     Given a document with 1 shape
-    When I click the "Add shape" button
+    When I click the "Add shape to operation" button
     Then "Choose an operation" is on screen
 
   @OP-07
@@ -57,3 +57,12 @@ Feature: Operation assignment
     And all groups are expanded
     When I drag the geometry row "#2" onto the operation row "Cut 2"
     Then operation 2 has members 1, 2
+
+  @GEO-04 @RASTER-01
+  Scenario: dragging a placed image onto a raster operation adds it
+    Given a placed image "photo.png"
+    And a raster operation "Photo" over image 1
+    And all groups are expanded
+    When I remove all members from operation 1
+    And I drag the geometry row "photo.png" onto the operation row "Photo"
+    Then operation 1 has members 1

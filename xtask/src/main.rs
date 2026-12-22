@@ -138,7 +138,6 @@ fn layers() -> Result<(), String> {
     let mut fails: Vec<String> = Vec::new();
     for manifest in [
         "crates/svg",
-        "crates/dxf",
         "crates/gcode",
         "crates/dispatch",
         "crates/tiling",
@@ -151,6 +150,7 @@ fn layers() -> Result<(), String> {
         "crates/testkit",
         "crates/machine",
         "crates/generate",
+        "crates/scan",
         "crates/studio",
         "crates/raster",
         "crates/import",
@@ -166,14 +166,7 @@ fn layers() -> Result<(), String> {
             }
         }
         // Exports must not pull in the engine (keep them independent serializers).
-        if [
-            "crates/svg",
-            "crates/dxf",
-            "crates/gcode",
-            "crates/pdf",
-            "crates/import",
-        ]
-        .contains(&manifest)
+        if ["crates/svg", "crates/gcode", "crates/pdf", "crates/import"].contains(&manifest)
             && text.contains("stencilcraft-engine")
         {
             fails.push(format!(

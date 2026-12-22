@@ -12,16 +12,19 @@ use craft_host::target::{Backend, ShellInfo};
 use craft_host::{AppInfo, Host};
 use craft_i18n::Lang;
 use craft_keymap::{Chord, Key, Mods};
+use craft_ui::contract::Tracked;
 use craft_ui::fonts::{I18nScripts, UiFonts};
 use craft_ui::runtime::InstallSpec;
 use craft_ui::runtime::commands::{
-    AppCatalog, Binding, CommandDef, CommandInput, CommandKind, Dispatch, FirePhase, Scope,
+    AppCatalog, Binding, CommandDef, CommandInput, CommandKind, CommandSet, CommandState,
+    CommandStates, Dispatch, EditCommands, FirePhase, Scope,
 };
 use craft_ui::runtime::env::{Direction, SystemReader};
 use craft_ui::runtime::focus::{EditSet, KeyUse};
 use craft_ui::runtime::frame::FrameInput;
 use craft_ui::runtime::keys::{Intent, with_window_intents};
-use craft_ui::shell::embed::{self, CloseDecision};
+use craft_ui::shell::embed;
+pub use craft_ui::shell::embed::CloseDecision;
 #[cfg(any(test, target_arch = "wasm32"))]
 use craft_window::system::NoWindows;
 use craft_window::system::{SystemWindows, WindowSystem};
@@ -163,12 +166,106 @@ pub fn install_fonts(ctx: &egui::Context, lang: Lang) {
     let _ = ui_fonts_for(lang).languages(&codes).install(ctx);
 }
 
-/// Before each frame, from `raw_input_hook`: the app's theme as the runtime's root, and its host.
+/// Whether the app currently accepts document undo, redo and clipboard commands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CommandAvailability {
+    pub can_undo: bool,
+    pub can_redo: bool,
+    pub can_copy: bool,
+    pub can_cut: bool,
+    pub can_paste: bool,
+}
+
+/// An app-scope command emitted by the framework runtime (`FrameOutput::fired` or
+/// `commands::take_key_fired`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FiredAction {
+    Tool(crate::ActiveTool),
+    Undo,
+    Redo,
+    Copy,
+    Cut,
+    Paste { shift: bool, text: Option<String> },
+}
+
+/// App-scope command states published to the framework runtime each frame.
+#[derive(Default)]
+pub struct CommandBridge {
+    availability: Option<CommandAvailability>,
+    states: Option<Tracked<CommandStates>>,
+}
+
+impl CommandBridge {
+    fn sync(&mut self, availability: CommandAvailability) -> &Tracked<CommandStates> {
+        let states = self
+            .states
+            .get_or_insert_with(|| Tracked::new(CommandStates::new()));
+        if self.availability != Some(availability) {
+            self.availability = Some(availability);
+            states.edit(|states| {
+                states.set(
+                    EditCommands::Undo,
+                    CommandState::new().enabled(availability.can_undo),
+                );
+                states.set(
+                    EditCommands::Redo,
+                    CommandState::new().enabled(availability.can_redo),
+                );
+                states.set(
+                    EditCommands::Copy,
+                    CommandState::new().enabled(availability.can_copy),
+                );
+                states.set(
+                    EditCommands::Cut,
+                    CommandState::new().enabled(availability.can_cut),
+                );
+                states.set(
+                    EditCommands::Paste,
+                    CommandState::new().enabled(availability.can_paste),
+                );
+            });
+        }
+        states
+    }
+}
+
+/// Decodes a runtime-fired app-scope command into a StencilCraft action.
+pub(crate) fn decode_fired(fired: &craft_ui::runtime::commands::Fired) -> Option<FiredAction> {
+    match EditCommands::from_ref(&fired.command) {
+        Some(EditCommands::Undo) if matches!(fired.phase, FirePhase::Press | FirePhase::Repeat) => {
+            Some(FiredAction::Undo)
+        }
+        Some(EditCommands::Redo) if matches!(fired.phase, FirePhase::Press | FirePhase::Repeat) => {
+            Some(FiredAction::Redo)
+        }
+        Some(EditCommands::Copy) if fired.phase == FirePhase::Press => Some(FiredAction::Copy),
+        Some(EditCommands::Cut) if fired.phase == FirePhase::Press => Some(FiredAction::Cut),
+        Some(EditCommands::Paste) if fired.phase == FirePhase::Press => Some(FiredAction::Paste {
+            shift: fired.mods.shift,
+            text: fired
+                .pasted
+                .as_ref()
+                .and_then(|clip| clip.text.as_deref())
+                .map(str::to_owned),
+        }),
+        _ if fired.phase == FirePhase::Press => {
+            crate::ActiveTool::from_command_id(&fired.command.id).map(FiredAction::Tool)
+        }
+        _ => None,
+    }
+}
+
+/// Before each frame, from `raw_input_hook`: drains commands fired by the runtime (such as
+/// tool-rail picks, clipboard events and undo/redo fall-through from focused fields or floating
+/// panels), lets `apply` mutate app state and return the updated command availability, then hands
+/// the runtime the app's theme, host, tool catalog and command states.
 /// StencilCraft binds neither F6 nor Tab, so no framework binding is unbound.
 pub fn before_input(
     ctx: &egui::Context,
     theme: stencilcraft_ui_egui::ColorTheme,
-) -> Option<crate::ActiveTool> {
+    bridge: &mut CommandBridge,
+    apply: impl FnOnce(Vec<FiredAction>) -> CommandAvailability,
+) {
     let lang = crate::i18n::current();
     let rtl = crate::i18n::is_rtl_lang(lang);
     let dir = if rtl { Direction::Rtl } else { Direction::Ltr };
@@ -177,23 +274,17 @@ pub fn before_input(
             style.right_to_left = rtl;
         }
     });
-    let mut tool = None;
     embed::before_input(ctx, |output| {
-        tool = output.fired.into_iter().rev().find_map(|fired| {
-            if fired.phase == FirePhase::Press {
-                crate::ActiveTool::from_command_id(&fired.command.id)
-            } else {
-                None
-            }
-        });
-        let mut input = FrameInput::new(stencilcraft_ui_egui::root_env(theme).direction(dir))
-            .host(host_for(lang));
+        let actions: Vec<FiredAction> = output.fired.iter().filter_map(decode_fired).collect();
+        let availability = apply(actions);
+        let mut commands = CommandInput::new().states(bridge.sync(availability));
         if let Some(catalog) = tool_catalog(lang) {
-            input = input.commands(CommandInput::new().catalog(catalog));
+            commands = commands.catalog(catalog);
         }
-        input
+        FrameInput::new(stencilcraft_ui_egui::root_env(theme).direction(dir))
+            .host(host_for(lang))
+            .commands(commands)
     });
-    tool
 }
 
 /// Each pass, first in `ui`: hands the runtime the native window.
@@ -204,10 +295,9 @@ pub fn before_ui(ctx: &egui::Context, frame: &eframe::Frame) {
     let _ = (ctx, frame);
 }
 
-/// Each frame, last in `logic`: the root window's close path. StencilCraft autosaves and keeps
-/// recovered designs, so a close request closes the window, as it did before the runtime.
-pub fn close_path(ctx: &egui::Context) {
-    embed::logic(ctx, || CloseDecision::Close);
+/// Each frame, last in `logic`: the root window's close path.
+pub fn close_path(ctx: &egui::Context, decide: impl FnOnce() -> CloseDecision) {
+    embed::logic(ctx, decide);
 }
 
 // Menu labels, platform key equivalents and editor dispatch share these modifiers.
@@ -225,12 +315,14 @@ pub(crate) const SHIFT_ALT: Mods = Mods {
 };
 
 /// The app's ⌘/Ctrl+Alt+digit shortcuts (Unlock All, Show All, Zoom to Selection, Release
-/// Guides). Claimed, so Alt+numpad code entry on Windows and Linux leaves them to the app.
+/// Guides, Release Clipping Mask). Claimed, so Alt+numpad code entry on Windows and Linux leaves
+/// them to the app.
 const CANVAS_CLAIMS: &[Chord] = &[
     Chord::new(CMD_ALT, Key::Num0),
     Chord::new(CMD_ALT, Key::Num2),
     Chord::new(CMD_ALT, Key::Num3),
     Chord::new(CMD_ALT, Key::Num5),
+    Chord::new(CMD_ALT, Key::Num7),
 ];
 
 /// Declares the app's own canvas widget `id` the window's document canvas for this pass. The
@@ -341,6 +433,10 @@ pub(crate) fn canvas_text(ctx: &egui::Context) -> Vec<CanvasText> {
                 } => {
                     let mods = Mods::from_egui(modifiers, platform);
                     let key = Key::from_egui(*key);
+                    if mods.cmd && key == Some(Key::A) {
+                        taken.push(CanvasText::Consumed);
+                        return false;
+                    }
                     if mods.cmd && !matches!(key, Some(Key::Z | Key::Y)) {
                         return true;
                     }
@@ -410,9 +506,9 @@ impl CanvasInput {
                 None
             },
             double_click,
-            started: response.drag_started(),
-            dragging: response.dragged(),
-            stopped: response.drag_stopped(),
+            started: response.drag_started_by(egui::PointerButton::Primary),
+            dragging: response.dragged_by(egui::PointerButton::Primary),
+            stopped: response.drag_stopped_by(egui::PointerButton::Primary),
             pointer,
         }
     }

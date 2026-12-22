@@ -6,7 +6,7 @@
 //! parseable id gets exactly one response.
 
 use stencilcraft_doc::FORMAT_NAME;
-use stencilcraft_engine::{Command, Engine, EngineError};
+use stencilcraft_engine::{Command, Engine};
 
 /// StencilCraft keeps its existing integer-or-string ID policy (and accepts explicit null IDs).
 pub fn rpc_limits() -> craft_jsonrpc::Limits {
@@ -30,6 +30,13 @@ pub struct Session {
     /// Where the last `doc.open` loaded from, so Save can default there.
     last_path: Option<String>,
     mcp: craft_mcp::Session,
+    hardware: HardwareAccess,
+}
+
+enum HardwareAccess {
+    Direct,
+    Editor,
+    Worker(std::sync::Arc<std::sync::atomic::AtomicBool>),
 }
 
 impl Default for Session {
@@ -43,6 +50,7 @@ impl Session {
         Self {
             engine: Engine::default(),
             last_path: None,
+            hardware: HardwareAccess::Direct,
             mcp: craft_mcp::Session::new(
                 "stencilcraft",
                 env!("CARGO_PKG_VERSION"),
@@ -57,12 +65,45 @@ impl Session {
         Self {
             engine,
             last_path: None,
+            hardware: HardwareAccess::Direct,
             mcp: craft_mcp::Session::new(
                 "stencilcraft",
                 env!("CARGO_PKG_VERSION"),
                 craft_mcp::Policy::Compatible,
             ),
         }
+    }
+
+    /// An editor thread cannot block on device I/O, including inside an MCP batch.
+    pub fn on_editor_thread(mut self) -> Self {
+        self.hardware = HardwareAccess::Editor;
+        self
+    }
+
+    /// Hardware requests use a snapshot and the desktop cancellation flag.
+    pub fn with_hardware_cancel(
+        mut self,
+        cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        self.hardware = HardwareAccess::Worker(cancel);
+        self
+    }
+
+    fn run_command(&mut self, command: Command) -> Result<serde_json::Value, ProtocolError> {
+        let effect = match (&self.hardware, &command) {
+            (HardwareAccess::Editor, Command::Hardware(_)) => {
+                return Err(ProtocolError::Bad(
+                    "Send hardware commands as standalone requests.".into(),
+                ));
+            }
+            (HardwareAccess::Worker(cancel), Command::Hardware(job)) => {
+                stencilcraft_engine::hardware::run_cancellable(&self.engine.doc, job, cancel)
+            }
+            _ => self.engine.run(command),
+        };
+        effect
+            .map_err(|e| ProtocolError::Bad(e.to_string()))
+            .map(stencilcraft_effect_json)
     }
 
     /// Take the engine back out after handling requests.
@@ -252,7 +293,12 @@ impl Session {
                             .map_err(|e| ProtocolError::Bad(e.to_string()))?
                     }
                     Some(serde_json::Value::Bool(false)) | None => {
-                        stencilcraft_import::write_document(&self.engine.doc, "svg", 300.0)
+                        let working = stencilcraft_kerf::apply_for_export(
+                            &self.engine.doc,
+                            &Default::default(),
+                        )
+                        .map_err(|e| ProtocolError::Bad(e.to_string()))?;
+                        stencilcraft_import::write_document(&working, "svg", 300.0)
                             .map_err(|e| ProtocolError::Bad(e.to_string()))?
                     }
                     _ => return Err(ProtocolError::Bad("artwork must be a boolean".into())),
@@ -263,7 +309,10 @@ impl Session {
             }
             "export.dxf" => {
                 let path = str_param(params, "path")?;
-                let text = stencilcraft_import::write_document(&self.engine.doc, "dxf", 300.0)
+                let working =
+                    stencilcraft_kerf::apply_for_export(&self.engine.doc, &Default::default())
+                        .map_err(|e| ProtocolError::Bad(e.to_string()))?;
+                let text = stencilcraft_import::write_document(&working, "dxf", 300.0)
                     .map_err(|e| ProtocolError::Bad(e.to_string()))?;
                 std::fs::write(&path, text)
                     .map_err(|e| ProtocolError::Bad(format!("{path}: {e}")))?;
@@ -272,7 +321,10 @@ impl Session {
             "export.gcode" => {
                 let path = str_param(params, "path")?;
                 let settings = gcode_settings(params)?;
-                let report = stencilcraft_gcode::export_report(&self.engine.doc, &settings)
+                let working =
+                    stencilcraft_kerf::apply_for_export(&self.engine.doc, &Default::default())
+                        .map_err(|e| ProtocolError::Bad(e.to_string()))?;
+                let report = stencilcraft_gcode::export_report(&working, &settings)
                     .map_err(|e| ProtocolError::Bad(e.to_string()))?;
                 std::fs::write(&path, report.text)
                     .map_err(|e| ProtocolError::Bad(format!("{path}: {e}")))?;
@@ -290,8 +342,11 @@ impl Session {
                     .get("marks")
                     .and_then(serde_json::Value::as_bool)
                     .unwrap_or(false);
+                let working =
+                    stencilcraft_kerf::apply_for_export(&self.engine.doc, &Default::default())
+                        .map_err(|e| ProtocolError::Bad(e.to_string()))?;
                 let pieces = stencilcraft_tiling::tile_document_with(
-                    &self.engine.doc,
+                    &working,
                     &stencilcraft_tiling::SheetOptions {
                         sheet_w,
                         sheet_h,
@@ -331,8 +386,11 @@ impl Session {
                     .get("scale")
                     .and_then(serde_json::Value::as_f64)
                     .unwrap_or(stencilcraft_svg::TilePreviewOptions::default().scale);
+                let working =
+                    stencilcraft_kerf::apply_for_export(&self.engine.doc, &Default::default())
+                        .map_err(|e| ProtocolError::Bad(e.to_string()))?;
                 let pieces = stencilcraft_tiling::tile_document_with(
-                    &self.engine.doc,
+                    &working,
                     &stencilcraft_tiling::SheetOptions {
                         sheet_w,
                         sheet_h,
@@ -368,7 +426,10 @@ impl Session {
                 options.join = flag("join").unwrap_or(options.join);
                 options.join_tolerance_mm =
                     num("join_tolerance").unwrap_or(options.join_tolerance_mm);
-                options.dpi = num("dpi").unwrap_or(options.dpi);
+                if let Some(dpi) = num("dpi") {
+                    options.dpi = dpi;
+                    options.use_embedded_dpi = false;
+                }
                 let mut imported = stencilcraft_import::import_file(&path, &options)
                     .map_err(|e| ProtocolError::Bad(e.to_string()))?;
                 let images = std::mem::take(&mut imported.images);
@@ -419,20 +480,14 @@ impl Session {
             "command.execute" => {
                 let command: Command = serde_json::from_value(params.clone())
                     .map_err(|e| ProtocolError::Bad(format!("bad command parameters: {e}")))?;
-                self.engine
-                    .run(command)
-                    .map_err(|e: EngineError| ProtocolError::Bad(e.to_string()))
-                    .map(stencilcraft_effect_json)
+                self.run_command(command)
             }
             command if ENGINE_TOOLS.iter().any(|(_, name, _)| *name == command) => {
                 let command: Command = serde_json::from_value(
                     serde_json::json!({"command": command, "params": params}),
                 )
                 .map_err(|e| ProtocolError::Bad(format!("bad {command} parameters: {e}")))?;
-                self.engine
-                    .run(command)
-                    .map_err(|e: EngineError| ProtocolError::Bad(e.to_string()))
-                    .map(stencilcraft_effect_json)
+                self.run_command(command)
             }
             other => Err(ProtocolError::Bad(format!("unknown method: {other}"))),
         }
@@ -642,6 +697,7 @@ fn engine_tool_schema(command: &str) -> (serde_json::Value, serde_json::Value) {
             json!(["id", "x", "y", "width", "height"]),
         ),
         "image.fit-board" | "image.remove" => (json!({"id": {"type": "integer"}}), json!(["id"])),
+        "objects.remove" => (json!({"shape_ids": ids, "image_ids": ids}), json!([])),
         "text.add" | "text.edit" => {
             let string = json!({"type": "string"});
             let boolean = json!({"type": "boolean"});
@@ -1163,6 +1219,11 @@ const ENGINE_TOOLS: &[(&str, &str, &str)] = &[
         "image_remove",
         "image.remove",
         "Remove a placed image. Args: id.",
+    ),
+    (
+        "objects_remove",
+        "objects.remove",
+        "Remove shapes and placed images together as one undo step. Args: shape_ids?, image_ids? (at least one id).",
     ),
     (
         "text_add",

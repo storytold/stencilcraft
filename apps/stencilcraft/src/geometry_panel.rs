@@ -1,7 +1,7 @@
 use crate::StencilApp;
 use crate::rows::{
-    GeoKey, GeoRowInfo, GeoSource, RowVisual, ShapesDrag, TagTarget, parent_group, push_shape_row,
-    shapes_of_geo_selection,
+    GeoKey, GeoRowInfo, GeoSource, GeometryDrag, RowVisual, TagTarget, images_of_geo_selection,
+    parent_group, push_shape_row, shapes_of_geo_selection,
 };
 use craft_behavior::{IconId, Selection};
 use craft_theme::{ControlSize, Srgba};
@@ -33,13 +33,28 @@ struct GeoPass {
 impl StencilApp {
     /// Make the Geometry tree follow the shape selection made elsewhere (the canvas):
     /// select those shapes' rows and open the groups that hold them.
-    fn sync_geometry_with_selection(&mut self) {
+    pub(crate) fn sync_geometry_with_selection(&mut self) {
         use stencilcraft_ui_egui::layers;
-        if self.selected_shapes == self.geo_synced {
+        // The picked placed images: the set, or the lone legacy pick.
+        let mut images: Vec<u64> = if self.selected_images.is_empty() {
+            self.selected_image.into_iter().collect()
+        } else {
+            self.selected_images.clone()
+        };
+        images.retain(|id| self.engine.doc.get_image(*id).is_some());
+        if !images.is_empty() {
+            // The tree lists the images under Unassigned, after the shapes.
+            self.open_geo_groups.insert(layers::UNASSIGNED_GROUP);
+        }
+        let mut tree_images = images_of_geo_selection(&self.geo_selection.items);
+        let mut wanted_images = images.clone();
+        tree_images.sort_unstable();
+        wanted_images.sort_unstable();
+        if self.selected_shapes == self.geo_synced && tree_images == wanted_images {
             return;
         }
         let ids = self.selected_shapes.clone();
-        let mut keys: Vec<GeoKey> = Vec::with_capacity(ids.len());
+        let mut keys: Vec<GeoKey> = Vec::with_capacity(ids.len() + images.len());
         let mut entered_ok = self.entered_group.is_none();
         for &id in &ids {
             if self.engine.doc.get_shape(id).is_none() {
@@ -60,10 +75,16 @@ impl StencilApp {
                 }
             }
         }
+        // A selected placed image lives in the Unassigned group's list (opened above); a
+        // group the tree had entered no longer holds a selection made of images alone.
+        if !images.is_empty() && keys.is_empty() {
+            self.entered_group = None;
+        }
         // A selected shape outside the group the tree entered leaves that group.
         if !entered_ok && !keys.is_empty() {
             self.entered_group = None;
         }
+        keys.extend(images.iter().map(|id| GeoKey::Image(*id)));
         let lead = keys.last().copied();
         let anchor = keys.first().copied();
         self.geo_selection = Selection::new(keys, lead, anchor);
@@ -210,6 +231,29 @@ impl StencilApp {
                         },
                     ));
                 }
+                GeoRow::Image { id } => {
+                    let Some(image) = doc.images.iter().find(|image| image.id == id) else {
+                        continue;
+                    };
+                    row_infos.push(GeoRowInfo {
+                        key: GeoKey::Image(id),
+                        depth: 1,
+                        has_children: false,
+                        open: false,
+                    });
+                    visuals.push((
+                        GeoKey::Image(id),
+                        RowVisual {
+                            label: image.name.clone(),
+                            detail: format!("{:.1} × {:.1} mm", image.width_mm, image.height_mm),
+                            icon: Some(IconId::new("image")),
+                            swatch: None,
+                            // Like a shape row: dim until an operation holds it.
+                            dimmed: stencilcraft_ui_egui::layers::operation_tags(doc, id)
+                                .is_empty(),
+                        },
+                    ));
+                }
             }
         }
         (row_infos, visuals, entered_parent)
@@ -229,7 +273,9 @@ impl StencilApp {
                     .fill_width()
                     .align(craft_ui::layout::RowAlign::End)
                     .show(ui, |ui, _| {
-                        if IconButton::new(IconId::new("trash"))
+                        // Each footer action has its own drawing: a cube split apart, a cube in its frame, a list
+                        // gaining an entry. Operations keeps the plus-square and the link.
+                        if IconButton::new(IconId::new("split_cross"))
                             .label("Ungroup selected")
                             .enabled(!selected_keys.is_empty())
                             .show(ui)
@@ -237,7 +283,7 @@ impl StencilApp {
                         {
                             pass.ungroup = true;
                         }
-                        if IconButton::new(IconId::new("plus"))
+                        if IconButton::new(IconId::new("cube_focus"))
                             .label("Group selection")
                             .enabled(!selected_keys.is_empty())
                             .show(ui)
@@ -245,8 +291,8 @@ impl StencilApp {
                         {
                             pass.make_group = true;
                         }
-                        if IconButton::new(IconId::new("plus"))
-                            .label("Add shape")
+                        if IconButton::new(IconId::new("list_plus"))
+                            .label("Add shape to operation")
                             .show(ui)
                             .clicked()
                         {
@@ -261,17 +307,21 @@ impl StencilApp {
                         let out = List::new("Geometry")
                             .id_salt("geometry-tree")
                             .tree(true)
-                            // Shape rows drag onto an Operations row; the list never reorders.
+                            // Shape and image rows drag onto an Operations row; the list
+                            // never reorders.
                             .drag_payload(|drag: &craft_ui::contract::ListDrag<GeoKey>| {
-                                let ids: Vec<u64> = drag
-                                    .keys
-                                    .iter()
-                                    .filter_map(|key| match key {
-                                        GeoKey::Shape(id) => Some(*id),
-                                        _ => None,
-                                    })
-                                    .collect();
-                                (!ids.is_empty()).then_some(ShapesDrag(ids))
+                                let mut payload = GeometryDrag {
+                                    shapes: Vec::new(),
+                                    images: Vec::new(),
+                                };
+                                for key in &drag.keys {
+                                    match key {
+                                        GeoKey::Shape(id) => payload.shapes.push(*id),
+                                        GeoKey::Image(id) => payload.images.push(*id),
+                                        _ => {}
+                                    }
+                                }
+                                (!payload.is_empty()).then_some(payload)
                             })
                             .natural_height(true)
                             .selection(Bind::bound(&mut pass.selection))
@@ -301,8 +351,9 @@ impl StencilApp {
                                     if let Some(icon) = &v.icon {
                                         row = row.icon(IconSpec::svg(icon.clone()));
                                     }
-                                    // Contextual operation pills on a shape row.
-                                    if let GeoKey::Shape(id) = row_key {
+                                    // Contextual operation pills on a shape or image row:
+                                    // images are operation members like shapes.
+                                    if let GeoKey::Shape(id) | GeoKey::Image(id) = row_key {
                                         row = self.with_operation_tags(
                                             row,
                                             id,
@@ -385,6 +436,16 @@ impl StencilApp {
         if (tree_changed || !shapes.is_empty()) && shapes != self.selected_shapes {
             self.select_exact(shapes);
         }
+        // Image rows stand for placed images, whatever shapes are picked beside them; the
+        // whole set follows the tree, so deselecting one row drops that image only.
+        if tree_changed {
+            self.selected_images = images_of_geo_selection(&self.geo_selection.items);
+            self.selected_image = if self.selected_shapes.is_empty() {
+                self.selected_images.last().copied()
+            } else {
+                None
+            };
+        }
         // The tree itself made (or left) this selection: nothing to follow.
         self.geo_synced = self.selected_shapes.clone();
     }
@@ -437,7 +498,7 @@ impl StencilApp {
             match key {
                 GeoKey::Shape(id) => ids.push(*id),
                 GeoKey::Group(id) => groups.push(*id),
-                GeoKey::Up | GeoKey::Unassigned => {}
+                GeoKey::Up | GeoKey::Unassigned | GeoKey::Image(_) => {}
             }
         }
         if ids.len() + groups.len() >= 2 {

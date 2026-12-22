@@ -372,7 +372,7 @@ fn file(app: &StencilApp) -> Vec<MenuEntry<A>> {
                 )
                 .into(),
                 item("Print & Cut SVG…", A::ExportPrintCutSvg).into(),
-                item("DXF (R14 ASCII)…", A::ExportDxf).into(),
+                item("DXF (R2000 ASCII)…", A::ExportDxf).into(),
                 item("G-code (Grbl)…", A::ExportGcode).into(),
                 item("Tiled SVG Sheets…", A::ExportTiledSvg).into(),
             ],
@@ -410,7 +410,7 @@ fn edit_menu(app: &StencilApp) -> Vec<MenuEntry<A>> {
     vec![
         item("Undo", A::Undo)
             .shortcut(Chord::new(Mods::CMD, Key::Z))
-            .enabled(app.engine.can_undo())
+            .enabled(app.can_undo_action())
             .into(),
         item("Redo", A::Redo)
             .shortcut(Chord::new(CMD_SHIFT, Key::Z))
@@ -1482,11 +1482,15 @@ fn machine(app: &StencilApp) -> Vec<MenuEntry<A>> {
     let caps = crate::machine_catalog::caps(app.send.model);
     let direct = caps.is_some_and(crate::machine_catalog::direct);
     if !direct {
+        let has_work = app.engine.doc.shape_count() > 0 || !app.engine.doc.images.is_empty();
         let mut entries = vec![
             item("Make…", A::ShowSend)
                 .shortcut(Chord::new(Mods::CMD, Key::L))
                 .into(),
             item("Page Setup…", A::ShowPanel(P::PageSetup)).into(),
+            SEP,
+            when("Dry Run (G-code)", A::DryRun, has_work),
+            item("Export G-code for Laser…", A::ExportGcode).into(),
         ];
         if app.send.busy {
             entries.push(SEP);
@@ -1538,7 +1542,11 @@ fn machine(app: &StencilApp) -> Vec<MenuEntry<A>> {
             A::Machine(crate::machine_menu::MachineAction::TestCut),
         )
         .into(),
-        when("Dry Run", A::DryRun, app.engine.doc.shape_count() > 0),
+        when(
+            "Dry Run (G-code)",
+            A::DryRun,
+            app.engine.doc.shape_count() > 0 || !app.engine.doc.images.is_empty(),
+        ),
         item("Cut", A::Machine(crate::machine_menu::MachineAction::Cut))
             .enabled(app.engine.doc.shape_count() > 0)
             .into(),
@@ -1592,6 +1600,83 @@ mod tests {
                     all_items(children, out);
                 }
             }
+        }
+    }
+
+    /// Every leaf as "Menu › Submenu › Row", with enabled state and command.
+    fn leaves(items: &[MenuItem<A>], prefix: &str, out: &mut Vec<(String, bool, A)>) {
+        fn walk(entries: &[MenuEntry<A>], prefix: &str, out: &mut Vec<(String, bool, A)>) {
+            for entry in entries {
+                let Some(item) = entry.item() else { continue };
+                let path = format!("{prefix} › {}", item.label());
+                if let Some(children) = item.children() {
+                    walk(children, &path, out);
+                } else if let Some(command) = item.command() {
+                    out.push((path, item.is_enabled(), *command));
+                }
+            }
+        }
+        for item in items {
+            let path = if prefix.is_empty() {
+                item.label().to_string()
+            } else {
+                format!("{prefix} › {}", item.label())
+            };
+            if let Some(children) = item.children() {
+                walk(children, &path, out);
+            } else if let Some(command) = item.command() {
+                out.push((path, item.is_enabled(), *command));
+            }
+        }
+    }
+
+    /// A menu path that is live must do something: a `NotYet` row is a planned row and
+    /// stays disabled. This is the sweep that would have caught Dry Run doing nothing.
+    #[test]
+    fn every_enabled_menu_row_has_a_handler_and_the_phase_paths_are_there() {
+        let mut app = StencilApp::new(None);
+        app.engine
+            .run(stencilcraft_engine::Command::ShapeAddRect {
+                x: 10.0,
+                y: 10.0,
+                width: 20.0,
+                height: 20.0,
+            })
+            .expect("add a shape");
+        let mut out = Vec::new();
+        leaves(&build(&app), "", &mut out);
+
+        for (path, enabled, action) in &out {
+            if *enabled {
+                assert_ne!(
+                    *action,
+                    A::NotYet,
+                    "the enabled menu row {path:?} is a placeholder"
+                );
+            }
+        }
+        assert!(
+            out.iter()
+                .any(|(_, enabled, action)| !enabled && *action == A::NotYet),
+            "the table still names its planned rows explicitly"
+        );
+
+        for path in [
+            "Machine › Dry Run (G-code)",
+            "Machine › Export G-code for Laser…",
+            "File › Open…",
+            "File › Save As…",
+            "File › Import › Image…",
+            "File › Import › SVG…",
+            "File › Import › DXF…",
+            "File › Export › Export As SVG…",
+            "File › Export › DXF (R2000 ASCII)…",
+        ] {
+            let row = out
+                .iter()
+                .find(|(p, _, _)| p == path)
+                .unwrap_or_else(|| panic!("no menu row {path:?}"));
+            assert!(row.1, "the menu row {path:?} is enabled on a document");
         }
     }
 
@@ -1812,6 +1897,15 @@ mod tests {
         let mut idle = Vec::new();
         walk(&machine(&app), &mut idle);
         assert!(!idle.iter().any(|(_, _, action)| *action == A::CancelSend));
+        assert!(
+            idle.iter()
+                .any(|(label, _, action)| label == "Dry Run (G-code)" && *action == A::DryRun)
+        );
+        assert!(
+            idle.iter()
+                .any(|(label, _, action)| label == "Export G-code for Laser…"
+                    && *action == A::ExportGcode)
+        );
 
         app.send.busy = true;
         let mut busy = Vec::new();

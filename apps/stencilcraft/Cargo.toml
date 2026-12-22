@@ -37,7 +37,6 @@ rfd = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 stencilcraft-doc = { workspace = true }
-stencilcraft-dxf = { workspace = true }
 stencilcraft-engine = { workspace = true }
 stencilcraft-gcode = { workspace = true }
 stencilcraft-import = { workspace = true }
@@ -75,7 +74,8 @@ winresource = "0.1"
 [dev-dependencies]
 # A font built in code for the font-file test (no font file in this repository).
 vectorcraft-text = { workspace = true, features = ["test-fonts"] }
-egui_kittest = { version = "0.37", features = ["eframe"] }
+egui_kittest = { version = "0.37", features = ["eframe", "wgpu"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [features]
 default = ["usb", "bluetooth"]

@@ -1620,16 +1620,9 @@ pub fn join_path_ends(
     true
 }
 
-/// The corners of a placed image in millimetres, clockwise from the top left.
+/// The corners of a placed image in millimetres, clockwise from the top left, after its turn.
 pub fn image_corners(image: &stencilcraft_doc::RasterImage) -> [stencilcraft_geom::Point; 4] {
-    let (x0, y0) = (image.x_mm, image.y_mm);
-    let (x1, y1) = (x0 + image.width_mm, y0 + image.height_mm);
-    [
-        stencilcraft_geom::Point::new(x0, y0),
-        stencilcraft_geom::Point::new(x1, y0),
-        stencilcraft_geom::Point::new(x1, y1),
-        stencilcraft_geom::Point::new(x0, y1),
-    ]
+    image.corners()
 }
 
 /// The topmost placed image under the screen point `at`, if any.
@@ -1642,13 +1635,113 @@ pub fn hit_test_image(
     doc.images
         .iter()
         .rev()
-        .find(|image| {
-            p.x >= image.x_mm
-                && p.y >= image.y_mm
-                && p.x <= image.x_mm + image.width_mm
-                && p.y <= image.y_mm + image.height_mm
+        .find(|image| image.contains(p))
+        .map(|image| image.id)
+}
+
+/// The placed images a selection box covers: those wholly inside it (`Contain`) or whose
+/// turned box touches it (`Intersect`), in document order. An image with no area on screen
+/// is never picked.
+pub fn select_image_ids_in_rect(
+    doc: &stencilcraft_doc::Document,
+    view: &View,
+    rect: egui::Rect,
+    mode: SelectionMode,
+) -> Vec<u64> {
+    if !rect.is_finite() || !view.zoom.is_finite() || view.zoom <= 0.0 {
+        return Vec::new();
+    }
+    doc.images
+        .iter()
+        .filter(|image| {
+            let corners = image_corners(image);
+            let xs = corners.map(|p| p.x);
+            let ys = corners.map(|p| p.y);
+            let (x0, x1) = xs
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+                    (lo.min(*v), hi.max(*v))
+                });
+            let (y0, y1) = ys
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+                    (lo.min(*v), hi.max(*v))
+                });
+            if !(x0.is_finite() && y0.is_finite() && x1 > x0 && y1 > y0) {
+                return false;
+            }
+            let bounds = egui::Rect::from_two_pos(
+                view.world_to_screen(stencilcraft_geom::Point::new(x0, y0)),
+                view.world_to_screen(stencilcraft_geom::Point::new(x1, y1)),
+            );
+            match mode {
+                SelectionMode::Contain => rect.contains_rect(bounds),
+                // A placed image is its pixels: the box touching it takes it, like a shape's
+                // outline. The turned image is a quad, so the corners of its bounds, which
+                // hold no pixel, do not count.
+                SelectionMode::Intersect => {
+                    rect.intersects(bounds) && quad_touches_rect(&screen_quad(view, image), rect)
+                }
+            }
         })
         .map(|image| image.id)
+        .collect()
+}
+
+/// The image's four corners on screen, clockwise from its top left.
+fn screen_quad(view: &View, image: &stencilcraft_doc::RasterImage) -> [egui::Pos2; 4] {
+    image_corners(image).map(|point| view.world_to_screen(point))
+}
+
+/// Whether a convex quad and a rectangle share any point.
+fn quad_touches_rect(quad: &[egui::Pos2; 4], rect: egui::Rect) -> bool {
+    quad.iter().any(|point| rect.contains(*point))
+        || [
+            rect.left_top(),
+            rect.right_top(),
+            rect.right_bottom(),
+            rect.left_bottom(),
+        ]
+        .iter()
+        .any(|corner| point_in_lasso(*corner, quad))
+        || (0..4).any(|index| rects_intersect_segment(rect, quad[index], quad[(index + 1) % 4]))
+}
+
+/// The placed images a lasso takes: those wholly inside it (`Contain`) or whose turned box
+/// touches its outline or interior (`Intersect`), in document order.
+pub fn select_image_ids_in_lasso(
+    doc: &stencilcraft_doc::Document,
+    view: &View,
+    polygon: &[egui::Pos2],
+    mode: SelectionMode,
+) -> Vec<u64> {
+    if polygon.len() < 3 || polygon.len() > 10_000 || !view.zoom.is_finite() || view.zoom <= 0.0 {
+        return Vec::new();
+    }
+    let Some(lasso) = lasso_path(polygon) else {
+        return Vec::new();
+    };
+    doc.images
+        .iter()
+        .filter(|image| {
+            let quad = screen_quad(view, image);
+            if quad.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()) {
+                return false;
+            }
+            match mode {
+                SelectionMode::Contain => quad.iter().all(|point| in_lasso(&lasso, *point)),
+                SelectionMode::Intersect => {
+                    quad.iter().any(|point| in_lasso(&lasso, *point))
+                        || polygon.iter().any(|point| point_in_lasso(*point, &quad))
+                        || (0..polygon.len()).any(|i| {
+                            let (a, b) = (polygon[i], polygon[(i + 1) % polygon.len()]);
+                            (0..4).any(|k| segments_intersect(a, b, quad[k], quad[(k + 1) % 4]))
+                        })
+                }
+            }
+        })
+        .map(|image| image.id)
+        .collect()
 }
 
 fn paint_image_quad(
@@ -2038,10 +2131,13 @@ pub struct GcodePreviewPath {
     pub points: Vec<stencilcraft_geom::Point>,
     /// Whether the last point joins the first.
     pub closed: bool,
+    /// The line the machine burns, in millimetres. The stroke covers this width in the
+    /// document, so zooming in separates scan lines instead of fattening them.
+    pub width_mm: f32,
 }
 
-/// Paint the parsed G-code preview over the document: one solid operation-coloured
-/// line per emitted path.
+/// Paint the parsed G-code preview over the document: one operation-coloured line per
+/// emitted path, as wide as its [`GcodePreviewPath::width_mm`] in the document.
 ///
 /// The document is dimmed by a scrim before this runs, so the preview reads against it
 /// without a halo. A path with fewer than two points draws nothing. Colour is a secondary
@@ -2051,16 +2147,19 @@ pub fn paint_gcode_preview(
     view: &View,
     paths: &[GcodePreviewPath],
 ) {
-    let width = 1.5_f32.max(0.4 * view.zoom);
     for path in paths {
         if path.points.len() < 2 {
             continue;
         }
-        let points: Vec<egui::Pos2> = path
+        // The stroke is a physical width, never a screen constant: at high zoom a 0.2 mm
+        // Fill step shows gaps instead of the solid mass a zoom-scaled stroke produces.
+        let width = (path.width_mm * view.zoom).max(0.75);
+        let screen: Vec<egui::Pos2> = path
             .points
             .iter()
             .map(|point| view.world_to_screen(*point))
             .collect();
+        let points = thin_screen_points(&screen, 0.6);
         if path.closed {
             painter.data_shapes([egui::Shape::closed_line(points, (width, path.colour))]);
         } else {
@@ -2073,6 +2172,48 @@ pub fn paint_gcode_preview(
             });
         }
     }
+}
+
+/// One Raster operation's burned bitmap: the scan grid the machine would run, tinted with
+/// the operation's colour, as one texture instead of hundreds of thousands of line shapes.
+pub struct GcodeRasterQuad {
+    /// The uploaded bitmap.
+    pub texture: egui::TextureId,
+    /// Its placed image's document quad, in millimetres.
+    pub corners: [stencilcraft_geom::Point; 4],
+}
+
+/// Paint the raster operations' bitmaps under the line overlay. One textured quad per
+/// image, so the scan grid draws in a single call at any size.
+pub fn paint_gcode_rasters(painter: &ContentPainterCx<'_>, view: &View, quads: &[GcodeRasterQuad]) {
+    for quad in quads {
+        paint_texture_quad(painter, view, quad.corners, quad.texture);
+    }
+}
+
+/// Drop the screen points that land within `min_px` of the last point kept, so a dense
+/// scan samples a line the same shape with far fewer vertices. The first and last points
+/// always survive, so a run never shortens.
+fn thin_screen_points(points: &[egui::Pos2], min_px: f32) -> Vec<egui::Pos2> {
+    let Some((last, inner)) = points.split_last() else {
+        return Vec::new();
+    };
+    let Some((first, middle)) = inner.split_first() else {
+        return vec![*last];
+    };
+    let mut kept = Vec::with_capacity(middle.len().min(4096));
+    kept.push(*first);
+    let min_sq = min_px * min_px;
+    for point in middle {
+        if kept
+            .last()
+            .is_none_or(|previous| previous.distance_sq(*point) >= min_sq)
+        {
+            kept.push(*point);
+        }
+    }
+    kept.push(*last);
+    kept
 }
 
 /// The range the canvas scroll bars cover: the mat/board extent (`width_mm` × `height_mm`
@@ -2767,6 +2908,49 @@ mod tests {
     }
 
     #[test]
+    fn lasso_is_an_open_screen_space_path_in_each_themes_selection_colour() {
+        let points = vec![
+            egui::pos2(21., 23.),
+            egui::pos2(72., 31.),
+            egui::pos2(42., 66.),
+        ];
+        for theme in [super::ColorTheme::Light, super::ColorTheme::Dark] {
+            let shapes = painted(|painter| {
+                super::paint_document(
+                    painter,
+                    egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400., 500.)),
+                    &stencilcraft_doc::Document::default(),
+                    &View::default(),
+                    super::CanvasLayers {
+                        backdrop: None,
+                        image_textures: &Default::default(),
+                    },
+                    super::CanvasOptions {
+                        theme,
+                        ..Default::default()
+                    },
+                    &super::SelectionState {
+                        overlay: Some(super::SelectionOverlay::Lasso(points.clone())),
+                        ..Default::default()
+                    },
+                );
+            });
+            let path = shapes
+                .iter()
+                .find_map(|shape| match shape {
+                    egui::Shape::Path(path) if path.points == points => Some(path),
+                    _ => None,
+                })
+                .expect("the lasso should follow the pointer without applying view zoom");
+            assert!(!path.closed);
+            assert_eq!(
+                path.stroke.color,
+                egui::epaint::ColorMode::Solid(super::Palette::for_theme(theme).selection)
+            );
+        }
+    }
+
+    #[test]
     fn gcode_preview_draws_only_paths_with_two_points() {
         use super::{GcodePreviewPath, paint_gcode_preview};
         let colour = egui::Color32::from_rgb(10, 20, 30);
@@ -2782,11 +2966,13 @@ mod tests {
                             stencilcraft_geom::Point::new(5.0, 0.0),
                         ],
                         closed: false,
+                        width_mm: 0.1,
                     },
                     GcodePreviewPath {
                         colour,
                         points: vec![stencilcraft_geom::Point::new(1.0, 1.0)],
                         closed: false,
+                        width_mm: 0.1,
                     },
                 ],
             );
@@ -2810,6 +2996,87 @@ mod tests {
             line.stroke.color,
             egui::epaint::ColorMode::Solid(colour),
             "the line takes the supplied operation colour"
+        );
+    }
+
+    #[test]
+    fn gcode_preview_stroke_is_a_physical_width() {
+        use super::{GcodePreviewPath, paint_gcode_preview};
+
+        let stroke_at = |zoom: f32, width_mm: f32| {
+            let shapes = painted(|painter| {
+                paint_gcode_preview(
+                    painter,
+                    &View {
+                        zoom,
+                        ..View::default()
+                    },
+                    &[GcodePreviewPath {
+                        colour: egui::Color32::BLACK,
+                        points: vec![
+                            stencilcraft_geom::Point::new(0.0, 0.0),
+                            stencilcraft_geom::Point::new(5.0, 0.0),
+                        ],
+                        closed: false,
+                        width_mm,
+                    }],
+                );
+            });
+            shapes
+                .iter()
+                .find_map(|shape| match shape {
+                    egui::Shape::Path(path) => Some(path.stroke.width),
+                    _ => None,
+                })
+                .expect("one painted path")
+        };
+
+        let near = stroke_at(10.0, 0.1) / 10.0;
+        let far = stroke_at(40.0, 0.1) / 40.0;
+        assert!(
+            (near - far).abs() < 0.01,
+            "the same physical width at any zoom: {near} mm at 10 px/mm, {far} mm at 40 px/mm"
+        );
+        assert!(
+            stroke_at(40.0, 0.1) < 0.2 * 40.0,
+            "a hairline stays narrower than a 0.2 mm scan step"
+        );
+    }
+
+    #[test]
+    fn thinning_a_dense_run_keeps_its_shape_and_endpoints() {
+        use super::thin_screen_points;
+        let line = |span: f32| -> Vec<egui::Pos2> {
+            (0..1_000)
+                .map(|i| egui::Pos2::new(span * i as f32 / 999.0, 0.0))
+                .collect()
+        };
+
+        let tiny = line(2.0);
+        let thinned = thin_screen_points(&tiny, 0.6);
+        assert!(
+            thinned.len() < 10,
+            "2 px of a 1 000-point run: {}",
+            thinned.len()
+        );
+        assert_eq!(
+            thinned.first(),
+            tiny.first(),
+            "the run still starts where it did"
+        );
+        assert_eq!(
+            thinned.last(),
+            tiny.last(),
+            "the run still ends where it did"
+        );
+
+        let long = line(1_000.0);
+        let kept = thin_screen_points(&long, 0.6);
+        assert!(
+            kept.len() > long.len() / 2,
+            "a run that spans the view keeps its detail: {} of {}",
+            kept.len(),
+            long.len()
         );
     }
 

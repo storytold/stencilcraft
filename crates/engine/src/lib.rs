@@ -116,6 +116,15 @@ pub enum Command {
     /// Remove multiple shapes as one undoable document edit.
     #[serde(rename = "shapes.remove")]
     ShapesRemove { ids: Vec<u64> },
+    /// Remove shapes and placed images together as one undoable document edit: what Delete
+    /// does with a mixed selection.
+    #[serde(rename = "objects.remove")]
+    ObjectsRemove {
+        #[serde(default)]
+        shape_ids: Vec<u64>,
+        #[serde(default)]
+        image_ids: Vec<u64>,
+    },
     /// Duplicate one or more shapes as one undoable edit, moved by `dx_mm`/`dy_mm` (default 0:
     /// at their exact positions).
     #[serde(rename = "shapes.duplicate")]
@@ -299,7 +308,8 @@ pub enum Command {
     #[serde(rename = "image.fit-board")]
     ImageFitBoard { id: u64 },
 
-    /// Move/resize a placed image, millimetres.
+    /// Move/resize a placed image, millimetres. `rotation_deg` (when given) turns it clockwise
+    /// about its centre, in degrees; omitted keeps the current turn.
     #[serde(rename = "image.set-bounds")]
     ImageSetBounds {
         id: u64,
@@ -307,6 +317,8 @@ pub enum Command {
         y: f64,
         width: f64,
         height: f64,
+        #[serde(default)]
+        rotation_deg: Option<f64>,
     },
 
     /// Trace a placed image into closed paths (`options` as
@@ -484,12 +496,13 @@ pub enum Command {
     /// without a fill are left as they are.
     #[serde(rename = "shapes.detach-lines")]
     ShapesDetachLines { ids: Vec<u64>, width_mm: f64 },
-    /// Nesting (Silhouette's Nesting panel): pack the selected shapes onto the page as
-    /// tightly as they go, `spacing_mm` apart, turning them in `rotation_step_deg` steps (0 keeps
-    /// them upright). `algorithm` is `bounding-box` (default) or `voxel`; voxel packs rasterised
-    /// shapes on a `voxel_mm` cell (0.1–10) so concave pieces can use the gaps, and falls back to
-    /// bounding boxes when it cannot place every piece. One undo step; an error when they do not
-    /// fit on the page.
+    /// Nesting (Silhouette's Nesting panel): pack the selected shapes and placed images onto
+    /// the page as tightly as they go, `spacing_mm` apart, turning them in
+    /// `rotation_step_deg` steps (0 keeps them upright). `algorithm` is `bounding-box`
+    /// (default) or `voxel`; voxel packs rasterised shapes and an image's alpha silhouette on a
+    /// `voxel_mm` cell (0.1–10) so concave pieces and transparent margins can share a gap, and
+    /// falls back to bounding boxes when it cannot place every piece. One undo step; an error
+    /// when they do not fit on the page.
     #[serde(rename = "shapes.nest")]
     ShapesNest {
         ids: Vec<u64>,
@@ -728,6 +741,10 @@ pub enum Effect {
     },
     ShapesRemoved {
         ids: Vec<u64>,
+    },
+    ObjectsRemoved {
+        shape_ids: Vec<u64>,
+        image_ids: Vec<u64>,
     },
     ShapeTransformed {
         id: u64,
@@ -1009,6 +1026,7 @@ impl Engine {
                 | Command::LayerRemove { .. }
                 | Command::ImagePlace { .. }
                 | Command::ImageRemove { .. }
+                | Command::ObjectsRemove { .. }
                 | Command::ImageFitBoard { .. }
                 | Command::ImageSetBounds { .. }
                 | Command::ImageTrace { .. }
@@ -1242,6 +1260,44 @@ impl Engine {
             Command::Production(c) => production::execute(&mut self.doc, c),
             Command::ShapeRemove { id } => self.remove_shapes(&[id], "shape.remove"),
             Command::ShapesRemove { ids } => self.remove_shapes(&ids, "shapes.remove"),
+            Command::ObjectsRemove {
+                shape_ids,
+                image_ids,
+            } => {
+                let unique = |ids: &[u64]| {
+                    std::collections::BTreeSet::from_iter(ids.iter().copied()).len() == ids.len()
+                };
+                if (shape_ids.is_empty() && image_ids.is_empty())
+                    || !unique(&shape_ids)
+                    || !unique(&image_ids)
+                {
+                    return Err(EngineError::Invalid(
+                        "objects.remove: expected unique shape and image ids, at least one"
+                            .to_string(),
+                    ));
+                }
+                // Check every image first, so a bad id leaves the shapes alone too.
+                for id in &image_ids {
+                    if self.doc.get_image(*id).is_none() {
+                        return Err(no_image("objects.remove", *id));
+                    }
+                }
+                if !shape_ids.is_empty() {
+                    self.remove_shapes(&shape_ids, "objects.remove")?;
+                }
+                self.doc
+                    .images
+                    .retain(|image| !image_ids.contains(&image.id));
+                for operation in &mut self.doc.operations {
+                    operation
+                        .members
+                        .retain(|member| !image_ids.contains(member));
+                }
+                Ok(Effect::ObjectsRemoved {
+                    shape_ids,
+                    image_ids,
+                })
+            }
             Command::ShapesAffine { ids, matrix } => {
                 const NAME: &str = "shapes.affine";
                 let [a, b, c, d, _, _] = matrix;
@@ -1720,6 +1776,9 @@ impl Engine {
                 if self.doc.images.len() == before {
                     return Err(no_image("image.remove", id));
                 }
+                for operation in &mut self.doc.operations {
+                    operation.members.retain(|member| *member != id);
+                }
                 Ok(Effect::ImageRemoved { id })
             }
             Command::ImageFitBoard { id } => {
@@ -1746,7 +1805,13 @@ impl Engine {
                 y,
                 width,
                 height,
+                rotation_deg,
             } => {
+                if rotation_deg.is_some_and(|deg| !deg.is_finite()) {
+                    return Err(EngineError::Invalid(
+                        "image.set-bounds: the rotation must be a finite angle".to_string(),
+                    ));
+                }
                 let image = self
                     .doc
                     .images
@@ -1757,6 +1822,9 @@ impl Engine {
                 image.y_mm = y;
                 image.width_mm = width;
                 image.height_mm = height;
+                if let Some(deg) = rotation_deg {
+                    image.rotation_deg = normalized_deg(deg);
+                }
                 self.doc.validate().map_err(invalid("image.set-bounds"))?;
                 Ok(Effect::ImageChanged { id })
             }
@@ -1814,6 +1882,7 @@ impl Engine {
                         y_mm: 0.0,
                         width_mm,
                         height_mm,
+                        rotation_deg: 0.0,
                         ..straight
                     };
                 }
@@ -1888,7 +1957,10 @@ impl Engine {
                 );
                 let points: Vec<[f64; 2]> = points_mm
                     .iter()
-                    .map(|p| [(p[0] - image.x_mm) * sx, (p[1] - image.y_mm) * sy])
+                    .map(|p| {
+                        let local = image.to_local(kurbo::Point::new(p[0], p[1]));
+                        [local.x * sx, local.y * sy]
+                    })
                     .collect();
                 let pixels = stencilcraft_raster::image_pixels(image)
                     .and_then(|pixels| {
@@ -1920,8 +1992,9 @@ impl Engine {
                     )));
                 }
                 // The pixel under the point; one off the image changes nothing.
-                let u = (x_mm - image.x_mm) / image.width_mm * f64::from(image.width_px);
-                let v = (y_mm - image.y_mm) / image.height_mm * f64::from(image.height_px);
+                let local = image.to_local(kurbo::Point::new(x_mm, y_mm));
+                let u = local.x / image.width_mm * f64::from(image.width_px);
+                let v = local.y / image.height_mm * f64::from(image.height_px);
                 if !(u >= 0.0
                     && v >= 0.0
                     && u < f64::from(image.width_px)
@@ -2088,6 +2161,20 @@ impl Engine {
                     self.vector_transform(&shape_ids, map, NAME)?;
                     moved.extend(shape_ids);
                 }
+                // A placed image has no vector node: its placement is the move.
+                for image_move in outcome.images {
+                    let image = self
+                        .doc
+                        .images
+                        .iter_mut()
+                        .find(|image| image.id == image_move.id)
+                        .ok_or_else(|| no_image(NAME, image_move.id))?;
+                    image.x_mm = image_move.x_mm;
+                    image.y_mm = image_move.y_mm;
+                    image.rotation_deg = normalized_deg(image_move.rotation_deg);
+                    moved.push(image_move.id);
+                }
+                self.doc.validate().map_err(invalid(NAME))?;
                 Ok(Effect::ShapesNested {
                     ids: moved,
                     algorithm,
@@ -2679,8 +2766,9 @@ impl Engine {
             image.height_mm / f64::from(image.height_px),
         );
         let (fx, fy) = (f64::from(ox), f64::from(oy));
+        let turn = kurbo::Affine::rotate_about(image.rotation_deg.to_radians(), image.centre());
         let map = |p: kurbo::Point| {
-            kurbo::Point::new(image.x_mm + (p.x + fx) * sx, image.y_mm + (p.y + fy) * sy)
+            turn * kurbo::Point::new(image.x_mm + (p.x + fx) * sx, image.y_mm + (p.y + fy) * sy)
         };
         let kind = document::op_of_style(style)
             .ok_or_else(|| EngineError::Invalid("image.trace: unknown style".to_string()))?;
@@ -2822,8 +2910,9 @@ impl Engine {
             image.height_mm / f64::from(image.height_px.max(1)),
         );
         let (fx, fy) = (f64::from(ox), f64::from(oy));
+        let turn = kurbo::Affine::rotate_about(image.rotation_deg.to_radians(), image.centre());
         let map = |p: kurbo::Point| {
-            kurbo::Point::new(image.x_mm + (p.x + fx) * sx, image.y_mm + (p.y + fy) * sy)
+            turn * kurbo::Point::new(image.x_mm + (p.x + fx) * sx, image.y_mm + (p.y + fy) * sy)
         };
         let mut ids = Vec::new();
         for (colour, mask) in rgb.iter().zip(&masks) {
@@ -2961,6 +3050,13 @@ impl Engine {
                 return Err(EngineError::Invalid(format!("{command}: {error}")));
             }
         }
+        // The result keeps the backmost input's operation (the first id of the
+        // back-to-front stack; `shape.pathfinder` normalizes to paint order first).
+        // Read the style before the session edit: the inputs are gone afterwards.
+        let backmost_kind = ids
+            .first()
+            .copied()
+            .and_then(|id| document::op_of_style(document::style_of_shape(&self.doc, id)));
         self.sync_doc_from_session()?;
         let result_ids: Vec<u64> = self
             .doc
@@ -2970,11 +3066,7 @@ impl Engine {
                     .then_some(shape.id)
             })
             .collect();
-        // The result keeps the backmost input's operation (the first id of the
-        // back-to-front stack; `shape.pathfinder` normalizes to paint order first).
-        if let Some(backmost) = ids.first().copied()
-            && let Some(kind) = document::op_of_style(document::style_of_shape(&self.doc, backmost))
-        {
+        if let Some(kind) = backmost_kind {
             for op in self.doc.operations.iter_mut() {
                 op.members.retain(|m| !result_ids.contains(m));
             }
@@ -3740,6 +3832,11 @@ impl Engine {
             }
             updated.shapes.push(shape);
         }
+        // Any geometry the session removed is gone from the operations too. Without this
+        // the document keeps dangling members, which `validate` rejects, so the next
+        // document command (deleting the operation itself included) fails.
+        updated.prune_members();
+        updated.groups = updated.pruned_groups();
         self.shape_nodes = active_nodes
             .iter()
             .map(|(shape_id, node_id)| (*shape_id, *node_id))
@@ -3928,6 +4025,12 @@ fn no_image(command: &str, id: u64) -> EngineError {
     EngineError::Invalid(format!("{command}: no image with id {id}"))
 }
 
+/// A clockwise angle in degrees folded into (-180, 180], so a turned image keeps one value.
+fn normalized_deg(deg: f64) -> f64 {
+    let deg = deg.rem_euclid(360.0);
+    if deg > 180.0 { deg - 360.0 } else { deg }
+}
+
 /// Non-empty, duplicate-free shape ids, in the order given.
 fn unique_ids(ids: &[u64], command: &str) -> Result<Vec<u64>, EngineError> {
     if ids.is_empty() || BTreeSet::from_iter(ids.iter().copied()).len() != ids.len() {
@@ -3957,6 +4060,7 @@ fn edit_targets(command: &Command) -> Vec<u64> {
         | Command::TextUngroup { id, .. } => vec![*id],
         Command::TextEdit(edit) => vec![edit.id],
         Command::ShapeBoolean { a, b, .. } | Command::PathJoin { a, b, .. } => vec![*a, *b],
+        Command::ObjectsRemove { shape_ids, .. } => shape_ids.clone(),
         Command::ShapesRemove { ids }
         | Command::ShapesSetStyle { ids, .. }
         | Command::ShapePathfinder { ids, .. }
@@ -4368,6 +4472,73 @@ mod tests {
             (b.x0 - 1000.0).abs() < 1e-6,
             "one undo puts them back: {b:?}"
         );
+    }
+
+    #[test]
+    fn nesting_moves_placed_images_and_undo_restores_them() {
+        let mut engine = Engine::default();
+        let mut rgba = Vec::new();
+        for _ in 0..16 {
+            rgba.extend_from_slice(&[0, 0, 0, 255]);
+        }
+        let pixels = stencilcraft_raster::RgbaImage::from_raw(4, 4, rgba).unwrap();
+        let png = stencilcraft_raster::encode_png_base64(&pixels).unwrap();
+        let mut ids = Vec::new();
+        for i in 0..2 {
+            let effect = engine
+                .run(Command::ImagePlace {
+                    image: stencilcraft_doc::RasterImage {
+                        id: 0,
+                        name: format!("block-{i}.png"),
+                        x_mm: 0.0,
+                        y_mm: 0.0,
+                        width_mm: 40.0,
+                        height_mm: 40.0,
+                        rotation_deg: 0.0,
+                        width_px: 4,
+                        height_px: 4,
+                        png_base64: png.clone().into(),
+                        original_png_base64: None,
+                    },
+                })
+                .unwrap();
+            let Effect::ImageAdded { id } = effect else {
+                panic!("expected ImageAdded, got {effect:?}");
+            };
+            ids.push(id);
+        }
+        let effect = engine
+            .run(Command::ShapesNest {
+                ids: ids.clone(),
+                spacing_mm: 2.0,
+                rotation_step_deg: 0.0,
+                algorithm: NestAlgorithm::Voxel,
+                voxel_mm: 1.0,
+            })
+            .unwrap();
+        let Effect::ShapesNested {
+            ids: moved,
+            algorithm,
+        } = effect
+        else {
+            panic!("expected ShapesNested");
+        };
+        assert_eq!(algorithm, NestAlgorithm::Voxel);
+        assert_eq!(moved.len(), 2);
+        let placed: Vec<&stencilcraft_doc::RasterImage> = ids
+            .iter()
+            .map(|id| engine.doc.get_image(*id).unwrap())
+            .collect();
+        let apart = placed[0].x_mm + placed[0].width_mm <= placed[1].x_mm + 1e-6
+            || placed[1].x_mm + placed[1].width_mm <= placed[0].x_mm + 1e-6
+            || placed[0].y_mm + placed[0].height_mm <= placed[1].y_mm + 1e-6
+            || placed[1].y_mm + placed[1].height_mm <= placed[0].y_mm + 1e-6;
+        assert!(apart, "the two images still overlap: {placed:?}");
+        assert!(engine.undo());
+        for id in &ids {
+            let image = engine.doc.get_image(*id).unwrap();
+            assert_eq!((image.x_mm, image.y_mm), (0.0, 0.0), "undo puts it back");
+        }
     }
 
     #[test]
@@ -6320,6 +6491,59 @@ mod tests {
     }
 
     #[test]
+    fn removing_shapes_and_images_together_is_one_undo_step() {
+        let pixels = craft_raster_codecs::common::Pixels::from_fn(8, 8, |_, _| {
+            craft_raster_codecs::common::Pixel([0, 0, 0, 255])
+        });
+        let mut engine = Engine::default();
+        let mut ids = Vec::new();
+        for x in [0.0, 20.0] {
+            let mut image = stencilcraft_raster::place(&pixels, "p", 254.0).unwrap();
+            image.x_mm = x;
+            let Effect::ImageAdded { id } = engine.run(Command::ImagePlace { image }).unwrap()
+            else {
+                panic!("expected ImageAdded");
+            };
+            ids.push(id);
+        }
+        let Effect::ShapeAdded { id: shape } = engine
+            .run(Command::ShapeAddRect {
+                x: 50.0,
+                y: 5.0,
+                width: 10.0,
+                height: 10.0,
+            })
+            .unwrap()
+        else {
+            panic!("expected ShapeAdded");
+        };
+        engine
+            .run(Command::ObjectsRemove {
+                shape_ids: vec![shape],
+                image_ids: ids.clone(),
+            })
+            .unwrap();
+        assert!(engine.doc.images.is_empty());
+        assert_eq!(engine.doc.shape_count(), 0);
+        assert!(engine.undo());
+        assert_eq!(
+            engine.doc.images.len(),
+            2,
+            "one undo brings both images back"
+        );
+        assert_eq!(engine.doc.shape_count(), 1, "and the shape");
+        assert!(
+            engine
+                .run(Command::ObjectsRemove {
+                    shape_ids: vec![],
+                    image_ids: vec![9999],
+                })
+                .is_err()
+        );
+        assert_eq!(engine.doc.images.len(), 2, "a bad id removes nothing");
+    }
+
+    #[test]
     fn image_place_trace_detach_and_undo() {
         // A 20×20 px image at 10 px/mm with a dark 10 px square in the middle.
         let pixels = craft_raster_codecs::common::Pixels::from_fn(20, 20, |x, y| {
@@ -6378,12 +6602,37 @@ mod tests {
                     x: 0.0,
                     y: 0.0,
                     width: -1.0,
-                    height: 1.0
+                    height: 1.0,
+                    rotation_deg: None
                 })
                 .is_err()
         );
+        engine
+            .run(Command::Document(
+                crate::document::DocumentCommand::OperationCreate {
+                    name: "Photo".to_string(),
+                    kind: stencilcraft_doc::OperationKind::Engrave,
+                    settings: stencilcraft_doc::OperationSettings {
+                        strategy: Some(stencilcraft_doc::Strategy::Raster),
+                        ..Default::default()
+                    },
+                    color: None,
+                    icon: None,
+                    members: vec![id],
+                },
+            ))
+            .unwrap();
         engine.run(Command::ImageRemove { id }).unwrap();
         assert!(engine.doc.images.is_empty());
+        assert!(
+            engine
+                .doc
+                .operations
+                .iter()
+                .all(|op| op.members.iter().all(|member| *member != id)),
+            "removing the image drops it from the raster operation"
+        );
+        engine.doc.validate().expect("the document stays valid");
     }
 
     #[test]

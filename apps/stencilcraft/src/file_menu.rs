@@ -1,5 +1,5 @@
 //! File-menu actions beyond open/save: import of the other vector formats (DXF, PDF, AI/EPS),
-//! export to PDF/PNG/JPEG, Save Selection As and Close Tab.
+//! export to PDF/PNG/JPEG and embroidery stitches, Save Selection As and Close Tab.
 
 use crate::StencilApp;
 
@@ -111,6 +111,93 @@ impl StencilApp {
             Ok(()) => format!("exported {} to {}", kind.label(), path.display()),
             Err(e) => format!("{} export failed: {e}", kind.label()),
         };
+    }
+
+    /// The document as a PES embroidery file for the smallest standard hoop it fits in, named
+    /// `label` on the machine.
+    pub fn export_embroidery(
+        &self,
+        label: &str,
+    ) -> Result<stencilcraft_embroidery::Exported, String> {
+        let settings = stencilcraft_embroidery::EmbroiderySettings {
+            label: label.to_owned(),
+            colour_fills: crate::embroidery_fills::colour_fills(&self.prefs.embroidery_fills),
+            ..Default::default()
+        };
+        stencilcraft_embroidery::export_in_standard_hoop(&self.engine.doc, &settings)
+            .map_err(|e| e.to_string())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn export_embroidery_dialog(&mut self) {
+        let Some(path) = self.picker.save(&[("PES", &["pes"])], "export.pes") else {
+            return;
+        };
+        let label = path
+            .file_stem()
+            .and_then(std::ffi::OsStr::to_str)
+            .unwrap_or_default()
+            .to_owned();
+        self.status = match self.export_embroidery(&label).and_then(|exported| {
+            std::fs::write(&path, &exported.bytes)
+                .map(|()| exported.report)
+                .map_err(|e| e.to_string())
+        }) {
+            Ok(report) => {
+                let message = format!(
+                    "exported PES to {}: {}; {}",
+                    path.display(),
+                    report.summary(),
+                    report.warnings.join("; ")
+                );
+                self.embroidery_report = (report.blocks.len() > 1).then_some(report);
+                message
+            }
+            Err(e) => format!("PES export failed: {e}"),
+        };
+    }
+
+    /// The status bar cannot fit a long sewing order. Keep every block and palette
+    /// number available together until the user closes the scrollable dialog.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn embroidery_report_dialog(&mut self, ui: &mut eframe::egui::Ui) {
+        use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
+        use craft_ui::dialog::Dialog;
+        use craft_ui::display::Text;
+        use craft_ui::sections::{DialogRole, FooterButton};
+        let Some(report) = self.embroidery_report.as_ref() else {
+            return;
+        };
+        let mut open = true;
+        let shown = Dialog::new(crate::i18n::t("Embroidery sewing order"))
+            .id_salt("embroidery-sewing-order")
+            .resizable(true)
+            .overlay(|overlay| overlay.size(eframe::egui::vec2(540.0, 400.0)))
+            .opened(Bind::bound(&mut open))
+            .buttons([FooterButton::new(
+                crate::i18n::t("Close"),
+                DialogRole::Cancel,
+            )])
+            .show(ui, |ui, _| {
+                let _ = Text::new(report.summary()).show(ui);
+                for (index, block) in report.blocks.iter().enumerate() {
+                    let label = crate::i18n::fill(
+                        "{number}. {operation} · Palette {entry}",
+                        &[
+                            ("number", &(index + 1).to_string()),
+                            ("operation", &block.operation.replace(['\r', '\n'], " ")),
+                            ("entry", &block.palette_index.to_string()),
+                        ],
+                    );
+                    let _ = Text::new(label).show(ui);
+                }
+                for warning in &report.warnings {
+                    let _ = Text::new(warning.clone()).show(ui);
+                }
+            });
+        if !open || shown.output.closed.is_some() {
+            self.embroidery_report = None;
+        }
     }
 
     /// Save the current artwork as another file without changing the open tab, save point,
@@ -372,6 +459,64 @@ mod tests {
         assert!(app.engine.undo());
         assert!(!app.is_modified());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn embroidery_dialog_obeys_scripted_cancel_and_save() {
+        use crate::pickers::{Pick, Picker};
+        let dir = std::env::temp_dir().join(format!(
+            "sc-pes-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("scripted.pes");
+        let mut app = StencilApp::new(None);
+        app.run_command(Command::ShapeAddRect {
+            x: 1.0,
+            y: 1.0,
+            width: 20.0,
+            height: 20.0,
+        });
+        app.picker = Picker::scripted([Pick::Cancel, Pick::Path(path.clone())]);
+        app.export_embroidery_dialog();
+        assert_eq!(app.picker.remaining(), Some(1));
+        assert!(!path.exists());
+        app.export_embroidery_dialog();
+        assert_eq!(app.picker.remaining(), Some(0));
+        assert!(std::fs::read(&path).unwrap().starts_with(b"#PES"));
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn embroidery_export_picks_a_hoop_and_refuses_what_fits_none() {
+        let mut app = StencilApp::new(None);
+        app.run_command(Command::ShapeAddRect {
+            x: 10.0,
+            y: 10.0,
+            width: 120.0,
+            height: 60.0,
+        });
+        let exported = app.export_embroidery("demo").expect("exports");
+        assert!(exported.bytes.starts_with(b"#PES"));
+        assert!(exported.report.stitches > 0);
+        // Wider than the small field, so the large one is chosen and reported.
+        assert!(exported.report.hoop.width_mm >= exported.report.width_mm);
+        assert!(!exported.report.warnings.is_empty());
+
+        app.run_command(Command::ShapeAddRect {
+            x: 0.0,
+            y: 0.0,
+            width: 400.0,
+            height: 400.0,
+        });
+        let refused = app.export_embroidery("demo").expect_err("too large");
+        assert!(refused.contains("hoop"), "{refused}");
     }
 
     #[test]

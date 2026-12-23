@@ -412,6 +412,7 @@ Owner goal: support every format the source apps support.
 | Pattern images (JPG/PNG) | SS Designer+, DS | imported as fill patterns | missing | replicate |
 | Design Space projects | DS | cloud-only; no local project file | n/a (we save `.stencilcraft` locally) | won't do: account system |
 | G-code (Grbl) | StencilCraft | export | have | ours |
+| PES embroidery | StencilCraft | export | partial: outlines as running stitch, or as satin bands along lines whose stroke is 1 mm or wider (a width given for the export applies to shapes that have none); fills as tatami, split satin, cross stitch or open rows; thread colours are not looked up in the machine's palette; not yet checked on a machine | ours |
 ## Cutters
 
 Every machine either app drives. Silhouette USB IDs and widths come from the device table of

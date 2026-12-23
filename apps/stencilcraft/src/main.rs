@@ -71,6 +71,7 @@ mod distort_tool;
 mod doc_tabs;
 mod e2e_bridge;
 mod effects;
+mod embroidery_fills;
 mod erase_colour;
 mod file_menu;
 mod framework;
@@ -263,6 +264,8 @@ pub struct UserPrefs {
     /// How strongly the canvas dims behind the G-code preview (0 = no dim, 0.7 = the
     /// slider's maximum).
     pub gcode_preview_dim: f32,
+    /// Embroidery fill stitches by operation colour (Operation settings › Embroidery fill).
+    pub embroidery_fills: Vec<embroidery_fills::EmbroideryFill>,
     /// Profile settings apply straight away, without the shape-count question.
     pub suppress_profile_apply_confirm: bool,
 }
@@ -396,6 +399,7 @@ impl Default for UserPrefs {
             definitions,
             profiles_version: PROFILE_MODEL_VERSION,
             gcode_preview_dim: 0.35,
+            embroidery_fills: Vec::new(),
             suppress_profile_apply_confirm: false,
         }
     }
@@ -1107,6 +1111,7 @@ pub enum TopMenuAction {
     ExportPrintCutSvg,
     ExportDxf,
     ExportGcode,
+    ExportPes,
     ExportTiledSvg,
     Undo,
     Redo,
@@ -1980,6 +1985,9 @@ pub struct StencilApp {
     pub bulk_dialog_open: bool,
     /// The inspector's "Add to operation" dialog (OP-07).
     pub assign_dialog: bool,
+    /// The full sewing order after a successful multi-block PES export.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub embroidery_report: Option<stencilcraft_embroidery::Report>,
     /// The open tag-overflow popup: the shape row and the anchor it hangs from.
     pub tag_popup: Option<(u64, TagTarget, egui::Response)>,
     /// One-frame open command for the tag popup.
@@ -2570,6 +2578,8 @@ impl StencilApp {
             pending_bulk: None,
             bulk_dialog_open: false,
             assign_dialog: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            embroidery_report: None,
             tag_popup: None,
             tag_popup_open: false,
             pending_hammer: None,
@@ -5396,6 +5406,7 @@ impl StencilApp {
             TopMenuAction::ExportPrintCutSvg
             | TopMenuAction::ExportDxf
             | TopMenuAction::ExportGcode
+            | TopMenuAction::ExportPes
             | TopMenuAction::ExportTiledSvg => self.web_unavailable(),
             TopMenuAction::NewDoc => self.open_new_document(0),
             TopMenuAction::NewFromTemplate => self.open_new_document(2),
@@ -5558,6 +5569,8 @@ impl StencilApp {
                     }
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            TopMenuAction::ExportPes => self.export_embroidery_dialog(),
             #[cfg(not(target_arch = "wasm32"))]
             TopMenuAction::ExportTiledSvg => {
                 self.tiled_export.open = true;
@@ -9730,6 +9743,8 @@ impl eframe::App for StencilApp {
             self.request_print(ui.ctx());
         }
         self.print_preview_dialog(ui);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.embroidery_report_dialog(ui);
         if let Some(mut menu) = self.native_menu.take() {
             menu.sync(self, ui.ctx());
             self.native_menu = Some(menu);

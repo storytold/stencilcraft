@@ -140,6 +140,7 @@ fn layers() -> Result<(), String> {
         "crates/svg",
         "crates/gcode",
         "crates/dispatch",
+        "crates/embroidery",
         "crates/tiling",
         "crates/layout",
         "crates/kerf",
@@ -166,7 +167,14 @@ fn layers() -> Result<(), String> {
             }
         }
         // Exports must not pull in the engine (keep them independent serializers).
-        if ["crates/svg", "crates/gcode", "crates/pdf", "crates/import"].contains(&manifest)
+        if [
+            "crates/svg",
+            "crates/gcode",
+            "crates/embroidery",
+            "crates/pdf",
+            "crates/import",
+        ]
+        .contains(&manifest)
             && text.contains("stencilcraft-engine")
         {
             fails.push(format!(

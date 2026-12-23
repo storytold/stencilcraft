@@ -4,6 +4,7 @@
 //! the logic testable without shelling out and keeps `main.rs` thin.
 
 use stencilcraft_doc::Document;
+use stencilcraft_embroidery::EmbroiderySettings;
 use stencilcraft_gcode::GcodeSettings;
 
 pub enum ExportKind {
@@ -14,16 +15,21 @@ pub enum ExportKind {
     Pdf,
     Png,
     Jpeg,
+    Pes,
 }
 
 impl ExportKind {
-    /// `.svg`, `.svgz`, `.dxf`, `.gcode` by extension, defaulting to SVG — and honest about
-    /// which one it picked, per the CLI's message contract.
+    /// `.svg`, `.svgz`, `.dxf`, `.gcode`, `.pes` by extension, defaulting to SVG — and honest
+    /// about which one it picked, per the CLI's message contract.
     pub fn from_filename(name: &str) -> (Self, String) {
         let extension = std::path::Path::new(name)
             .extension()
             .and_then(std::ffi::OsStr::to_str)
             .unwrap_or_default();
+        // Embroidery is not in the shared format table: this app writes it itself.
+        if extension.eq_ignore_ascii_case("pes") {
+            return (Self::Pes, name.to_string());
+        }
         let kind = craft_file_formats::from_extension(extension);
         let output = match kind {
             Some(craft_file_formats::Format::Dxf) => Self::Dxf,
@@ -68,6 +74,7 @@ struct Rendered {
     bytes: Vec<u8>,
     warnings: Vec<String>,
     gcode_text: Option<String>,
+    notes: Vec<String>,
 }
 
 /// Export knobs shared by the single-file path and the preview.
@@ -78,6 +85,7 @@ pub struct ExportOptions {
     pub dpi: f64,
     /// Print the parsed per-operation G-code summary.
     pub preview: bool,
+    pub embroidery: EmbroiderySettings,
 }
 
 /// Replace control characters so a hostile operation name cannot drive the terminal.
@@ -131,11 +139,12 @@ pub fn run_pipeline(
     let working = compensated.as_ref().unwrap_or(doc);
 
     let Some(tiling) = tiling else {
-        let rendered = render(working, export_base, &export.gcode, export.dpi)?;
+        let rendered = render(working, export_base, export)?;
         let mut lines = vec![format!(
             "exported: {export_base} (kerf {:.3} mm)",
             working.kerf.width_mm
         )];
+        lines.extend(rendered.notes);
         if export.preview {
             let text = rendered.gcode_text.as_deref().ok_or_else(|| {
                 PipelineError::User("--preview applies to a single .gcode export".to_string())
@@ -199,14 +208,12 @@ pub fn run_pipeline(
     })
 }
 
-fn render(
-    doc: &Document,
-    path: &str,
-    gcode: &GcodeSettings,
-    dpi: f64,
-) -> Result<Rendered, PipelineError> {
+/// Render bytes and collect format-specific reports before writing the file.
+fn render(doc: &Document, path: &str, export: &ExportOptions) -> Result<Rendered, PipelineError> {
     let (kind, final_name) = ExportKind::from_filename(path);
     let user = |e: &dyn std::fmt::Display| PipelineError::User(e.to_string());
+    let dpi = export.dpi;
+    let mut notes = Vec::new();
     let (bytes, warnings, gcode_text) = match kind {
         ExportKind::Pdf => (
             stencilcraft_import::write_document(doc, "pdf", dpi).map_err(|e| user(&e))?,
@@ -238,8 +245,29 @@ fn render(
             Vec::new(),
             None,
         ),
+        ExportKind::Pes => {
+            let exported =
+                stencilcraft_embroidery::export(doc, &export.embroidery).map_err(|e| user(&e))?;
+            notes.push(format!("embroidery: {}", exported.report.summary()));
+            for (index, block) in exported.report.blocks.iter().enumerate() {
+                let fill = match (block.fill, block.filled_shapes) {
+                    (Some(stitch), 1) => format!(", 1 {} fill", stitch.name()),
+                    (Some(stitch), shapes) => format!(", {shapes} {} fills", stitch.name()),
+                    (None, _) => String::new(),
+                };
+                notes.push(format!(
+                    "  colour block {}: {} (palette {}, {} stitches{fill})",
+                    index + 1,
+                    sanitize_line(&block.operation),
+                    block.palette_index,
+                    block.stitches
+                ));
+            }
+            (exported.bytes, exported.report.warnings, None)
+        }
         ExportKind::Gcode => {
-            let report = stencilcraft_gcode::export_report(doc, gcode).map_err(|e| user(&e))?;
+            let report =
+                stencilcraft_gcode::export_report(doc, &export.gcode).map_err(|e| user(&e))?;
             let text = report.text;
             (text.clone().into_bytes(), report.warnings, Some(text))
         }
@@ -249,6 +277,7 @@ fn render(
         bytes,
         warnings,
         gcode_text,
+        notes,
     })
 }
 
@@ -277,6 +306,15 @@ pub fn parse_sheet_size(s: &str) -> Result<(f64, f64), PipelineError> {
 mod tests {
     use super::*;
 
+    fn profiles() -> ExportOptions {
+        ExportOptions {
+            dpi: 96.0,
+            preview: false,
+            gcode: GcodeSettings::default(),
+            embroidery: EmbroiderySettings::default(),
+        }
+    }
+
     #[test]
     fn sheet_sizes_parse() {
         assert_eq!(parse_sheet_size("400x600").unwrap(), (400.0, 600.0));
@@ -293,6 +331,52 @@ mod tests {
         let (kind, name) = ExportKind::from_filename("out");
         assert!(matches!(kind, ExportKind::Svg));
         assert_eq!(name, "out.svg");
+        let (kind, name) = ExportKind::from_filename("out.PES");
+        assert!(matches!(kind, ExportKind::Pes));
+        assert_eq!(name, "out.PES");
+    }
+
+    #[test]
+    fn pipeline_exports_stitches_and_says_what_the_file_lacks() {
+        use stencilcraft_testkit as tk;
+        let dir = std::env::temp_dir().join("sc-pipeline-tests");
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("pipe.pes").to_string_lossy().into_owned();
+        let reports = run_pipeline(
+            &tk::simple_square(),
+            None,
+            &Default::default(),
+            None,
+            &out,
+            &profiles(),
+        )
+        .unwrap();
+        assert!(std::fs::read(&out).unwrap().starts_with(b"#PES"));
+        assert!(reports.lines.iter().any(|line| line.contains("stitches")));
+        assert!(
+            reports
+                .warnings
+                .iter()
+                .any(|line| line.contains("thread colours"))
+        );
+
+        // A design larger than the hoop is refused, and no file is left behind.
+        let small = dir.join("small.pes").to_string_lossy().into_owned();
+        let mut tight = profiles();
+        tight.embroidery.hoop = stencilcraft_embroidery::Hoop {
+            width_mm: 5.0,
+            height_mm: 5.0,
+        };
+        let refused = run_pipeline(
+            &tk::simple_square(),
+            None,
+            &Default::default(),
+            None,
+            &small,
+            &tight,
+        );
+        assert!(matches!(refused, Err(PipelineError::User(ref m)) if m.contains("hoop")));
+        assert!(!std::path::Path::new(&small).exists());
     }
 
     #[test]
@@ -308,11 +392,7 @@ mod tests {
             &Default::default(),
             None,
             &out,
-            &ExportOptions {
-                gcode: GcodeSettings::default(),
-                dpi: 96.0,
-                preview: false,
-            },
+            &profiles(),
         )
         .unwrap();
         assert_eq!(report.lines.len(), 1);
@@ -342,11 +422,7 @@ mod tests {
             &Default::default(),
             Some(&tiling),
             "ignored",
-            &ExportOptions {
-                gcode: GcodeSettings::default(),
-                dpi: 96.0,
-                preview: false,
-            },
+            &profiles(),
         )
         .unwrap();
         // The diagonal misses the top-left sheet, which is not exported: 3 tiles
@@ -368,11 +444,7 @@ mod tests {
             &Default::default(),
             None,
             "/tmp/never",
-            &ExportOptions {
-                gcode: GcodeSettings::default(),
-                dpi: 96.0,
-                preview: false,
-            },
+            &profiles(),
         );
         assert!(r.is_err());
     }
@@ -406,6 +478,7 @@ mod tests {
             None,
             &out,
             &ExportOptions {
+                embroidery: EmbroiderySettings::default(),
                 gcode: GcodeSettings::default(),
                 dpi: 96.0,
                 preview: true,
@@ -430,6 +503,7 @@ mod tests {
             None,
             &out,
             &ExportOptions {
+                embroidery: EmbroiderySettings::default(),
                 gcode: GcodeSettings::default(),
                 dpi: 96.0,
                 preview: false,
@@ -455,6 +529,7 @@ mod tests {
             None,
             &svg.to_string_lossy(),
             &ExportOptions {
+                embroidery: EmbroiderySettings::default(),
                 gcode: GcodeSettings::default(),
                 dpi: 96.0,
                 preview: true,
@@ -479,6 +554,7 @@ mod tests {
             Some(&tiling),
             "/tmp/sc-preview.gcode",
             &ExportOptions {
+                embroidery: EmbroiderySettings::default(),
                 gcode: GcodeSettings::default(),
                 dpi: 96.0,
                 preview: true,
@@ -502,6 +578,7 @@ mod tests {
             None,
             &out,
             &ExportOptions {
+                embroidery: EmbroiderySettings::default(),
                 gcode: GcodeSettings::default(),
                 dpi: 96.0,
                 preview: true,

@@ -6858,6 +6858,7 @@ dependencies = [
  "serde",
  "serde_json",
  "stencilcraft-doc",
+ "stencilcraft-embroidery",
  "stencilcraft-engine",
  "stencilcraft-gcode",
  "stencilcraft-generate",
@@ -6891,6 +6892,7 @@ dependencies = [
  "kurbo",
  "serde_json",
  "stencilcraft-doc",
+ "stencilcraft-embroidery",
  "stencilcraft-engine",
  "stencilcraft-gcode",
  "stencilcraft-geom",
@@ -6931,6 +6933,16 @@ dependencies = [
  "craft-automation",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "stencilcraft-embroidery"
+version = "0.1.0"
+dependencies = [
+ "kurbo",
+ "stencilcraft-doc",
+ "stencilcraft-geom",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

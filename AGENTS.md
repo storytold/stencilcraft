@@ -145,6 +145,7 @@ crates/
   import/           # shared file import and export adapters, including DXF
   gcode/            # per-operation G-code export policy and preview (writer: craft-gcode)
   dispatch/         # tool and strategy dispatch for output, std only
+  embroidery/       # PES embroidery export (running stitch, satin bands, fill stitches)
   engine/           # command model + undo/redo (serde-tagged commands)
   ui-egui/          # egui frontend: canvas painter, panels, theme tokens
   mcp/              # JSON-lines control protocol / MCP server core (stdio)

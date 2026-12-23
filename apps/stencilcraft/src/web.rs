@@ -42,6 +42,7 @@ pub(crate) fn action_available(action: Action) -> bool {
             | Action::ExportPrintCutSvg
             | Action::ExportDxf
             | Action::ExportGcode
+            | Action::ExportPes
             | Action::ExportTiledSvg
             | Action::ImportVector(_)
             | Action::SaveSelectionAs

@@ -1,0 +1,16 @@
+[package]
+name = "stencilcraft-embroidery"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Embroidery stitch file (Brother PES) export for StencilCraft documents: running stitch and satin bands along the contours, fill stitches inside them"
+
+[dependencies]
+kurbo = { workspace = true }
+thiserror = { workspace = true }
+stencilcraft-doc = { workspace = true }
+stencilcraft-geom = { workspace = true }
+
+[lints]
+workspace = true

@@ -37,6 +37,7 @@ rfd = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 stencilcraft-doc = { workspace = true }
+stencilcraft-embroidery = { workspace = true }
 stencilcraft-engine = { workspace = true }
 stencilcraft-gcode = { workspace = true }
 stencilcraft-import = { workspace = true }

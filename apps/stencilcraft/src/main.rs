@@ -14717,6 +14717,45 @@ profiles = [
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn native_labels_use_installed_cjk_fallback_when_available() {
+        use craft_ui::fonts::{FontCandidates, MAX_SCRIPT_READS, SystemCandidates};
+        // Use a real installed face when available, rather than shipping fonts
+        // or requiring one particular distribution's font package for tests.
+        let candidates = SystemCandidates;
+        let has_cjk = candidates
+            .files("Hani", Some(craft_i18n::Han::Simplified))
+            .into_iter()
+            .filter_map(|path| {
+                let size = std::fs::metadata(&path).ok()?.len();
+                (size <= 128 * 1024 * 1024)
+                    .then(|| std::fs::read(path).ok())
+                    .flatten()
+            })
+            .take(MAX_SCRIPT_READS)
+            .any(|bytes| {
+                candidates.covers(&bytes, '中').is_some()
+                    && candidates.covers(&bytes, '文').is_some()
+            });
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx).unwrap();
+        crate::framework::install_fonts(&ctx, crate::i18n::resolve("zh_CN.UTF-8"));
+        for _ in 0..10 {
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.label("File 中文");
+            });
+        }
+        let family = egui::FontId::proportional(14.0);
+        assert!(ctx.fonts_mut(|fonts| fonts.has_glyph(&family, 'F')));
+        if has_cjk {
+            assert!(ctx.fonts_mut(|fonts| fonts.has_glyph(&family, '中')));
+            assert!(ctx.fonts_mut(|fonts| fonts.has_glyph(&family, '文')));
+        } else {
+            eprintln!("No installed CJK candidate; only the Latin control was exercised.");
+        }
+    }
+
     #[test]
     fn early_help_query_matches_only_standalone_help_flags() {
         let args = |values: &[&str]| {

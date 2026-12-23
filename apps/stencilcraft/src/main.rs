@@ -14757,16 +14757,25 @@ profiles = [
         crate::framework::install_fonts(&ctx, lang);
         let label = format!("File · {} 中文", crate::i18n::shared().t(lang, "File"));
         for _ in 0..10 {
-            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 let _ = Text::new(label.clone()).show(ui);
             });
+            // This is a headless glyph check, not a GPU texture upload.
+            output.textures_delta.clear();
         }
         let family = egui::FontId::proportional(14.0);
         assert!(ctx.fonts_mut(|fonts| fonts.has_glyph(&family, 'F')));
         if has_cjk {
             assert!(ctx.fonts_mut(|fonts| fonts.has_glyph(&family, '中')));
             assert!(ctx.fonts_mut(|fonts| fonts.has_glyph(&family, '文')));
-            eprintln!("Native CJK glyph smoke passed using an installed font.");
+            eprintln!(
+                "Native CJK glyph smoke passed using an installed font; locale: {}",
+                crate::i18n::code(lang)
+            );
+            eprintln!(
+                "Registered fallback faces: {:?}",
+                craft_ui::fonts::on_demand_registered(&ctx)
+            );
         } else {
             eprintln!("No installed CJK candidate; only the Latin control was exercised.");
         }

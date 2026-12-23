@@ -1,4 +1,6 @@
-use super::Text;
+use craft_ui::contract::Show as _;
+use craft_ui::display::Text;
+use eframe::egui;
 
 #[test]
 fn native_labels_use_installed_cjk_fallback_when_available() {

@@ -1647,7 +1647,6 @@ fn main() -> Result<(), String> {
     app.nightly_session = session.clone();
     if previous_unclean {
         app.unclean_notice_shown = true;
-        app.status = "Previous StencilCraft Nightly session ended unexpectedly.".to_string();
     }
     if open_path.is_none() {
         app.open_new_document(0);
@@ -1670,7 +1669,10 @@ fn main() -> Result<(), String> {
         app_id,
         options,
         Box::new(move |cc| {
+            let initial_lang = i18n::resolve(i18n::SYSTEM);
+            i18n::set_current(initial_lang);
             framework::install(cc, install_frame)?;
+            app.record_installed_language(initial_lang);
             let mut app = app.with_egui(cc);
             app.object_clipboard = Some(craft_ui::runtime::commands::ClipboardHandle::of(
                 &cc.egui_ctx,
@@ -2875,6 +2877,7 @@ impl StencilApp {
             };
             let (mut store, _report) = SettingsStore::<UserPrefs>::open(location);
             self.prefs = store.get().clone();
+            self.sync_language(&cc.egui_ctx);
             let migration = upgrade_profiles(&mut self.prefs);
             let mut save_error = None;
             if migration.changed() {
@@ -2953,7 +2956,19 @@ impl StencilApp {
             stencilcraft_ui_egui::ColorTheme::Light
         };
         self.sync_language(&cc.egui_ctx);
+        if self.unclean_notice_shown && self.status.is_empty() {
+            self.status = i18n::t("Previous StencilCraft Nightly session ended unexpectedly.");
+        }
         self
+    }
+
+    fn record_installed_language(&mut self, lang: craft_i18n::Lang) {
+        let lang_index = i18n::languages()
+            .iter()
+            .position(|entry| entry.lang == lang)
+            .unwrap_or(0) as u32;
+        self.panel_specs = Tracked::new(WorkspaceSpecs { lang_index });
+        self.installed_lang = Some(lang);
     }
 
     /// Synchronizes thread-local UI language, dock tab specs, and language fonts from `prefs.language`.
@@ -2961,13 +2976,8 @@ impl StencilApp {
         let lang = i18n::resolve(&self.prefs.language);
         i18n::set_current(lang);
         if self.installed_lang != Some(lang) {
-            let lang_index = i18n::languages()
-                .iter()
-                .position(|entry| entry.lang == lang)
-                .unwrap_or(0) as u32;
-            self.panel_specs = Tracked::new(WorkspaceSpecs { lang_index });
             framework::install_fonts(ctx, lang);
-            self.installed_lang = Some(lang);
+            self.record_installed_language(lang);
         }
     }
 

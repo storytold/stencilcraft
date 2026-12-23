@@ -1,0 +1,2 @@
+# Keep the craft-i18n commit pin LF across Windows and Unix checkouts (craft-common-actions).
+craft-i18n.rev text eol=lf

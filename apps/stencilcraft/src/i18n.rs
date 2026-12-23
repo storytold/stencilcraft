@@ -3,7 +3,6 @@
 
 use std::borrow::Cow;
 use std::cell::Cell;
-use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 
 use craft_i18n::{Direction, I18n, Lang};
@@ -15,6 +14,11 @@ include!(concat!(env!("OUT_DIR"), "/craft_i18n.rs"));
 /// Known RTL primary language codes when only a tag is available before or outside lookup.
 const RTL_CODES: &[&str] = &[
     "ar", "arc", "ckb", "dv", "fa", "he", "iw", "ji", "nqo", "ps", "sd", "syr", "ug", "ur", "yi",
+];
+
+/// ISO 15924 script subtags (lowercase) whose writing direction is right-to-left.
+const RTL_SCRIPTS: &[&str] = &[
+    "adlm", "arab", "hebr", "mand", "mend", "nkoo", "rohg", "samr", "syrc", "thaa",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,19 +34,7 @@ thread_local! {
 }
 
 fn init_i18n() -> Arc<I18n> {
-    let mut offered = Vec::new();
-    let mut seen = BTreeSet::new();
-    for &(code, _shared, app) in CRAFT_I18N {
-        if app.trim().is_empty() {
-            continue;
-        }
-        let normalized = code.to_ascii_lowercase();
-        if seen.insert(normalized.clone()) {
-            offered.push(normalized);
-        }
-    }
-    let refs: Vec<&str> = offered.iter().map(String::as_str).collect();
-    let (catalog, problems) = I18n::new(CRAFT_I18N, &refs);
+    let (catalog, problems) = I18n::new(CRAFT_I18N, CRAFT_I18N_OFFERED);
     for problem in problems {
         log::warn!("craft-i18n init: {problem}");
     }
@@ -116,13 +108,57 @@ pub fn is_rtl_code(code: &str) -> bool {
     if matches!(primary, "x" | "i") {
         return false;
     }
+    // Inspect only the RFC 5646 script subtag position before any singleton extension (`-x-`,
+    // `-u-`, `-t-`, etc.) so `en-x-hebr` and `he-Latn` are classified by their actual script.
+    let mut script = None;
+    for sub in parts {
+        if sub.len() == 1 {
+            break;
+        }
+        if sub.len() == 4 && sub.bytes().all(|b| b.is_ascii_alphabetic()) {
+            script = Some(sub);
+            break;
+        }
+    }
+    if let Some(script) = script {
+        return RTL_SCRIPTS.contains(&script);
+    }
     if RTL_CODES.contains(&primary) {
         return true;
     }
-    if parts.any(|sub| matches!(sub, "arab" | "hebr" | "syrc" | "thaa" | "nkoo" | "adlm")) {
-        return true;
-    }
     craft_i18n::direction(normalized.as_ref()) == Direction::Rtl
+}
+
+/// Best-effort OS locale tag for choosing regional Han forms (`zh-CN`, `zh-TW`, `ja`, `ko`)
+/// when the UI language itself is not CJK.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn os_locale() -> Option<String> {
+    static LOCALE: OnceLock<Option<String>> = OnceLock::new();
+    LOCALE
+        .get_or_init(|| {
+            #[cfg(all(unix, not(any(target_vendor = "apple", target_os = "android"))))]
+            if let Ok(value) = std::env::var("LANGUAGE")
+                && let Some(tag) = value.split(':').map(str::trim).find(|tag| !tag.is_empty())
+            {
+                return Some(tag.to_owned());
+            }
+            for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+                if let Ok(value) = std::env::var(key) {
+                    let trimmed = value.trim();
+                    if !trimmed.is_empty() && !matches!(trimmed, "C" | "POSIX") {
+                        return Some(trimmed.to_owned());
+                    }
+                }
+            }
+            let tag = craft_i18n::Region::system().time;
+            (!tag.trim().is_empty()).then_some(tag)
+        })
+        .clone()
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn os_locale() -> Option<String> {
+    None
 }
 
 pub fn is_rtl_lang(lang: Lang) -> bool {
@@ -243,6 +279,31 @@ mod tests {
         assert!(!is_rtl_code("en-US"));
         assert!(!is_rtl_code("x-he"));
         assert!(!is_rtl_code("i-klingon"));
+        assert!(!is_rtl_code("en-x-hebr"));
+        assert!(!is_rtl_code("en-Latn-x-arab"));
+        assert!(!is_rtl_code("en-u-ca-hebrew"));
+        assert!(!is_rtl_code("he-Latn"));
+        assert!(!is_rtl_code("ar-Latn"));
+    }
+
+    #[test]
+    fn embedded_catalogs_exclude_locales_without_stencilcraft_catalog() {
+        if CRAFT_I18N.is_empty() {
+            return;
+        }
+        for excluded in ["en", "en-pirate", "en-yeolde", "pseudo", "tlh"] {
+            assert!(
+                !CRAFT_I18N.iter().any(|&(code, _, _)| code == excluded),
+                "unexpected non-StencilCraft locale embedded: {excluded}"
+            );
+        }
+        assert!(!CRAFT_I18N_OFFERED.is_empty());
+        for &offered in CRAFT_I18N_OFFERED {
+            assert!(
+                languages().iter().any(|entry| entry.code == offered),
+                "offered locale missing from language list: {offered}"
+            );
+        }
     }
 
     #[test]

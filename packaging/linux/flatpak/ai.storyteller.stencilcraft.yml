@@ -28,10 +28,15 @@ modules:
       env:
         CARGO_HOME: /run/build/stencilcraft/cargo
         CARGO_NET_OFFLINE: 'true'
+        # The interface translations (the craft-i18n source below), embedded by build.rs.
+        CRAFT_I18N_DIR: /run/build/stencilcraft/craft-i18n
+        CRAFT_I18N_REQUIRED: '1'
     build-commands:
       - cargo --offline build --release --locked -p stencilcraft -p stencilcraft-cli
       - install -Dm755 target/release/stencilcraft /app/bin/stencilcraft
       - install -Dm755 target/release/stencilcraft-cli /app/bin/stencilcraft-cli
+      - install -Dm644 NOTICE /app/share/doc/stencilcraft/NOTICE
+      - install -Dm644 ASSETS.md /app/share/doc/stencilcraft/ASSETS.md
       - install -Dm644 packaging/linux/ai.storyteller.stencilcraft.desktop /app/share/applications/ai.storyteller.stencilcraft.desktop
       - install -Dm644 packaging/linux/ai.storyteller.stencilcraft.mime.xml /app/share/mime/packages/ai.storyteller.stencilcraft.xml
       - mkdir -p /app/share/icons && cp -R assets/app-icon/hicolor /app/share/icons/
@@ -48,4 +53,10 @@ modules:
           - dist
           - build-flatpak
           - .flatpak-builder
+          - craft-i18n
       - cargo-sources.json
+      # The interface translations at the commit in craft-i18n.rev (packaging/check-app-specific.sh keeps the two equal).
+      - type: git
+        url: https://github.com/storytold/craft-i18n
+        commit: 5b5958faedbf7a4ea240511d67cdfad45fde2e30
+        dest: craft-i18n

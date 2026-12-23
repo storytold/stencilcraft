@@ -23,11 +23,25 @@ tests. Shipped code returns `Result`/`Option` — see AGENTS.md › "Never crash
 
 ## Localization
 
-The optional shared translation data lives in [craft-i18n](https://github.com/storytold/craft-i18n).
-Set `CRAFT_I18N_DIR` to an absolute path to its checkout when building. Without it, StencilCraft
-continues to build and run in English. The Preferences language picker shows the available
-app catalogs and missing translations fall back to English. Translations are contributed in the
-shared catalog repository, not in application source files.
+The optional shared translation data lives in [craft-i18n](https://github.com/storytold/craft-i18n),
+pinned for CI, releases and the from-source Flatpak manifest in `craft-i18n.rev`. Set
+`CRAFT_I18N_DIR` to an absolute path to its checkout when building (and `CRAFT_I18N_REQUIRED=1` to
+make a missing or unreadable checkout a build error):
+
+```sh
+git clone https://github.com/storytold/craft-i18n ../craft-i18n
+git -C ../craft-i18n checkout "$(tr -d '[:space:]' < craft-i18n.rev)"
+CRAFT_I18N_DIR="$PWD/../craft-i18n" cargo build --release -p stencilcraft
+```
+
+`apps/stencilcraft/build.rs` embeds the app's catalogs via `craft-i18n-build` and passes those
+catalog files to `craft-fonts-build` (`CRAFT_FONTS_DIR`) so optional shared script faces (and any
+`role: ui` CJK interface faces, subsetted to the embedded catalog characters) are embedded when
+`CRAFT_FONTS_DIR` is set. Without either variable, StencilCraft continues to build and run in
+English, using native on-demand system font fallback for scripts outside the default faces. The
+Preferences language picker shows the available app catalogs and missing translations fall back to
+English. Translations are contributed in the shared catalog repository, not in application source
+files.
 
 `cargo xtask i18n-report` runs the focused menu, tool and New Document pseudo-locale audit and
 prints the missing catalog keys per embedded language. This is a starting inventory, not a

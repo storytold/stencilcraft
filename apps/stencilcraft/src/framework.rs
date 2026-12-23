@@ -15,7 +15,7 @@ use craft_host::{AppInfo, Host};
 use craft_i18n::Lang;
 use craft_keymap::{Chord, Key, Mods};
 use craft_ui::contract::Tracked;
-use craft_ui::fonts::{I18nScripts, UiFonts};
+use craft_ui::fonts::{EmbeddedFace, I18nScripts, UiFonts};
 use craft_ui::runtime::InstallSpec;
 use craft_ui::runtime::commands::{
     AppCatalog, Binding, CommandDef, CommandInput, CommandKind, CommandSet, CommandState,
@@ -109,13 +109,30 @@ pub(crate) fn tool_catalog(lang: Lang) -> Option<AppCatalog> {
     catalog
 }
 
+/// The optional `craft-fonts` faces embedded at build time (`CRAFT_FONTS_DIR`); empty when unset.
+static CRAFT_FONTS: &[EmbeddedFace] = include!(concat!(env!("OUT_DIR"), "/craft_fonts.rs"));
+
+#[cfg(test)]
+pub(crate) fn craft_fonts() -> &'static [EmbeddedFace] {
+    CRAFT_FONTS
+}
+
 fn ui_fonts_for(lang: Lang) -> UiFonts<'static> {
-    let fonts = UiFonts::new(&I18nScripts).ui_language(crate::i18n::code(lang));
-    // The native build does not embed the suite's script fonts. Let the shared
-    // loader register installed fonts when a label needs glyphs outside the
-    // default faces. The same configuration is used on language changes.
+    let codes: Vec<&'static str> = crate::i18n::languages().iter().map(|l| l.code).collect();
+    let mut fonts = UiFonts::new(&I18nScripts)
+        .craft_faces(CRAFT_FONTS)
+        .languages(&codes)
+        .ui_language(crate::i18n::code(lang));
+    if let Some(locale) = crate::i18n::os_locale() {
+        fonts = fonts.os_locale(&locale);
+    }
+    // Let the shared loader register installed fonts on demand when a label
+    // needs glyphs outside the embedded faces (for example, CJK faces when the
+    // pinned craft-fonts checkout has no `role: ui` CJK sources yet).
     #[cfg(not(target_arch = "wasm32"))]
-    let fonts = fonts.on_demand(Arc::new(craft_ui::fonts::SystemCandidates));
+    {
+        fonts = fonts.on_demand(Arc::new(craft_ui::fonts::SystemCandidates));
+    }
     fonts
 }
 

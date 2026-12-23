@@ -227,7 +227,7 @@ clean-room posture for studying Silhouette Studio and Cricut Design Space.
     with size/mat/laser presets, recent sizes and saved presets (Save as Preset); a preset
     can start with a card fold score, a tag hole or Print & Cut marks.
     A local Library panel, Starter Mode (a short panel set) and a Preferences panel exist.
-    The cutter model, mat and material are remembered between sessions. A Home screen (New, Open, recent files) is on the title bar's Home button. No UI language choice.
+    The cutter model, mat and material are remembered between sessions. A Home screen (New, Open, recent files) is on the title bar's Home button. Preferences › Appearance › Language switches among the embedded `craft-i18n` catalogs (28 locales pinned in `craft-i18n.rev`, plus Auto / system locale and RTL mirroring); menus, tool rail, New Document, Preferences and several dialogs are localized, while many right-hand panels still carry hardcoded English strings.
     The browser/mobile client is item 9.
 28. **Line and fill styles for pens and specialty tools**: shapes are cut or engrave,
     with a line colour and a solid fill colour (Line Style and Fill Color panels, drawn on

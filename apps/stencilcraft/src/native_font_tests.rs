@@ -63,3 +63,32 @@ fn native_labels_use_installed_cjk_fallback_when_available() {
         eprintln!("No installed CJK candidate; only the Latin control was exercised.");
     }
 }
+
+#[test]
+fn embedded_craft_fonts_cover_non_latin_scripts_without_system_candidates() {
+    use craft_ui::fonts::{I18nScripts, NoCandidates, UiFonts};
+    let faces = crate::framework::craft_fonts();
+    if faces.is_empty() {
+        return;
+    }
+    let ctx = egui::Context::default();
+    let codes: Vec<&'static str> = crate::i18n::languages().iter().map(|l| l.code).collect();
+    let _ = UiFonts::new(&I18nScripts)
+        .craft_faces(faces)
+        .languages(&codes)
+        .ui_language("ar")
+        .on_demand(std::sync::Arc::new(NoCandidates))
+        .install(&ctx);
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let _ = Text::new("A ع ა").show(ui);
+    });
+    output.textures_delta.clear();
+    let family = egui::FontId::proportional(14.0);
+    assert!(ctx.fonts_mut(|fonts| fonts.has_glyph(&family, 'A')));
+    if faces.iter().any(|face| face.scripts.contains(&"Arab")) {
+        assert!(ctx.fonts_mut(|fonts| fonts.has_glyph(&family, 'ع')));
+    }
+    if faces.iter().any(|face| face.scripts.contains(&"Geor")) {
+        assert!(ctx.fonts_mut(|fonts| fonts.has_glyph(&family, 'ა')));
+    }
+}

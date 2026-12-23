@@ -68,6 +68,8 @@ wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = ["Blob", "Document", "File", "HtmlAnchorElement", "HtmlCanvasElement", "KeyboardEvent", "Window", "Url"] }
 
 [build-dependencies]
+craft-fonts-build = { workspace = true, features = ["subset"] }
+craft-i18n-build = { workspace = true }
 # Icon + VERSIONINFO for stencilcraft.exe; build.rs only uses it when the target is Windows.
 winresource = "0.1"
 

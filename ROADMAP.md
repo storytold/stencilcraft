@@ -102,6 +102,14 @@ Completed items should be marked here only when behavior is usable end-to-end.
 
 ## Progress log
 
+- 2026-12-23 — Interface localization and script-font wiring: `apps/stencilcraft/build.rs` now
+  embeds `craft-i18n` catalogs through `craft-i18n-build` (embedding only locales with a
+  `stencilcraft.tsv` catalog plus regional fallback parents, instead of all 55 locales'
+  `common.tsv`) and pipes those catalogs into `craft-fonts-build` (`Embed::new().subset_to(catalogs)`)
+  for `UiFonts::craft_faces` alongside native `SystemCandidates` on-demand fallback and `os_locale`.
+  Fixed startup language initialization order, RFC 5646 script subtag handling in `is_rtl_code`,
+  `.gitattributes` LF pinning for `craft-i18n.rev`, the from-source Flatpak `craft-i18n` source
+  (checked against `craft-i18n.rev` in `packaging/check-app-specific.sh`), and `NOTICE`/doc drift.
 - 2026-12-22 — Tiled export no longer leaves geometry out silently (#334): tiling covers
   the page, so shapes that extend past it are on no sheet, and the desktop status line,
   `run --tile-sheet`, `tile-preview`, `tile.run` and `tile.preview` now warn with the number

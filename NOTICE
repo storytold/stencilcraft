@@ -15,8 +15,15 @@ contributors, licensed MIT OR Apache-2.0:
 
 - `assets/app-icon/stencilcraft.svg` — the StencilCraft app icon (field color `#702387`).
 
-They are listed with full attribution in ASSETS.md. No fonts are bundled; fonts
-shared by the Crafting Apps live outside this repository, when the need arises.
+They are listed with full attribution in ASSETS.md. No fonts are committed in
+this repository; builds made with `CRAFT_FONTS_DIR` embed shared interface faces
+listed in https://github.com/storytold/craft-fonts/blob/main/ATTRIBUTION.md
+(SIL OFL 1.1; font licences are packaged beside the binary). Interface translations
+are embedded at build time
+from storytold/craft-i18n (`locales/<code>/common.tsv` and `stencilcraft.tsv`,
+at the commit in `craft-i18n.rev`) — MIT OR Apache-2.0, Copyright (c) 2026
+ArtCraft Team and the craft-i18n contributors; per-language credits and
+provenance: https://github.com/storytold/craft-i18n/blob/main/ATTRIBUTION.md.
 Any further asset must be listed with its author, source and licence in ASSETS.md,
 and its notice must appear in this file.
 

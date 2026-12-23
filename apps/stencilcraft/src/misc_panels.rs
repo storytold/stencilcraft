@@ -501,18 +501,18 @@ impl StencilApp {
             return;
         }
         let mut open = true;
-        let shown = Dialog::new("Restore factory defaults?")
+        let shown = Dialog::new(crate::i18n::t("Restore factory defaults?"))
             .id_salt("restore-factory-defaults")
             .opened(Bind::bound(&mut open))
             .buttons([
-                FooterButton::new("Restore", DialogRole::Accept),
-                FooterButton::new("Cancel", DialogRole::Cancel),
+                FooterButton::new(crate::i18n::t("Restore"), DialogRole::Accept),
+                FooterButton::new(crate::i18n::t("Cancel"), DialogRole::Cancel),
             ])
             .show(ui, |ui, _| {
-                let _ = craft_ui::display::Text::new(
+                let _ = craft_ui::display::Text::new(crate::i18n::t(
                     "Every preference returns to its default and the panels are reset. Your \
                      designs, recent files, presets, styles and actions are kept.",
-                )
+                ))
                 .show(ui);
             });
         if shown.output.picked == Some(0) {

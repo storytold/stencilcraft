@@ -93,12 +93,18 @@ impl StencilApp {
         let Some(action) = self.machine_action.take() else {
             return;
         };
+        let network = self.network_machine();
         match action {
             MachineAction::Rescan => {
                 let command = self.discovery_command();
                 self.start_hardware(command, crate::framework::root_wake(ctx));
             }
-            MachineAction::TestCut | MachineAction::Cut if !self.cutter_chosen() => {
+            MachineAction::TestCut | MachineAction::Cut
+                if network && self.send.network_address.trim().is_empty() =>
+            {
+                self.status = crate::i18n::t("type the plotter address in the Send tab first");
+            }
+            MachineAction::TestCut | MachineAction::Cut if !network && !self.cutter_chosen() => {
                 self.status = "choose a cutter in the Send tab first".to_string();
             }
             MachineAction::TestCut => {
@@ -108,14 +114,22 @@ impl StencilApp {
                 );
                 match test_cut_document(board) {
                     Some(doc) => {
-                        let command = self.cut_command(true);
+                        let command = if network {
+                            self.network_cut_command(true)
+                        } else {
+                            self.cut_command(true)
+                        };
                         self.start_hardware_on(doc, command, crate::framework::root_wake(ctx));
                     }
                     None => self.status = "test cut: could not build the test shape".to_string(),
                 }
             }
             MachineAction::Cut => {
-                let jobs = self.for_all_cutters(self.send_jobs(true));
+                self.refresh_send_rows();
+                let jobs = self.for_all_cutters(self.chosen_jobs(true));
+                if jobs.is_empty() {
+                    self.status = crate::i18n::t("Nothing to cut: no row is on.");
+                }
                 self.start_hardware_jobs(jobs, crate::framework::root_wake(ctx));
             }
         }

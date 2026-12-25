@@ -287,6 +287,14 @@ impl StencilApp {
             self.status = format!("the queue holds at most {MAX_QUEUE} jobs");
             return;
         }
+        let jobs = self.chosen_jobs(true);
+        // A badly written network address would only fail once the queue was sent and gone.
+        if let Some((_, stencilcraft_engine::HardwareCommand::Cut { location, .. })) = jobs.first()
+            && let Err(error) = stencilcraft_machine::network_address(location)
+        {
+            self.status = error.to_string();
+            return;
+        }
         let name =
             crate::doc_tabs::tab_name(self.open_path.as_deref(), &self.engine.doc.meta.title);
         self.send.queue.push(QueuedJob {
@@ -295,14 +303,14 @@ impl StencilApp {
             } else {
                 name
             },
-            jobs: self.send_jobs(true),
+            jobs,
             repeat: times.clamp(1, 99),
         });
         self.status = format!("{} in the queue", self.send.queue.len());
     }
 
     /// `jobs` for every recognised USB cutter when Send to all cutters is on (each with its own
-    /// location and model), else unchanged.
+    /// location and model), else unchanged. A queued network job keeps its own address.
     pub fn for_all_cutters(
         &self,
         jobs: Vec<(Document, stencilcraft_engine::HardwareCommand)>,
@@ -314,9 +322,17 @@ impl StencilApp {
             return jobs;
         }
         let mut out = Vec::new();
-        for (location, model, _) in &self.send.devices {
+        for (index, (location, model, _)) in self.send.devices.iter().enumerate() {
             for (doc, command) in &jobs {
                 let mut command = command.clone();
+                if matches!(&command, stencilcraft_engine::HardwareCommand::Cut { location, .. }
+                    if location.starts_with("tcp:"))
+                {
+                    if index == 0 {
+                        out.push((doc.clone(), command));
+                    }
+                    continue;
+                }
                 if let stencilcraft_engine::HardwareCommand::Cut {
                     location: at,
                     model: m,
@@ -394,7 +410,9 @@ impl StencilApp {
                 .show(ui)
                 .clicked()
             {
-                if self.cutter_chosen() {
+                let network =
+                    self.network_machine() && !self.send.network_address.trim().is_empty();
+                if network || self.cutter_chosen() {
                     let jobs = self.for_all_cutters(self.queue_jobs());
                     self.send.queue.clear();
                     self.start_hardware_jobs(jobs, crate::framework::root_wake(ui.ctx()));
@@ -623,6 +641,20 @@ impl StencilApp {
             .count()
     }
 
+    /// Bring the rows up to date with the document, for an action that runs before the Send
+    /// tab has drawn them.
+    pub(crate) fn refresh_send_rows(&mut self) {
+        if self.send.mode != SendMode::Standard {
+            let defaults = (
+                self.send.draw,
+                self.send.pressure_override,
+                self.send.speed_override,
+                self.send.passes,
+            );
+            self.send.rows = rows_for(&self.engine.doc, self.send.mode, &self.send.rows, defaults);
+        }
+    }
+
     /// Write the Send tab's job as plot data: the byte stream the chosen cutter would
     /// receive, for a plotter that cuts from a storage device. Uses the same encoder and
     /// limits as sending and touches no hardware. A job with a row per colour or layer
@@ -636,15 +668,7 @@ impl StencilApp {
             )]);
             return;
         };
-        if self.send.mode != SendMode::Standard {
-            let defaults = (
-                self.send.draw,
-                self.send.pressure_override,
-                self.send.speed_override,
-                self.send.passes,
-            );
-            self.send.rows = rows_for(&self.engine.doc, self.send.mode, &self.send.rows, defaults);
-        }
+        self.refresh_send_rows();
         // Use the same border and device options as the visible Send controls.
         let mut base = if !crate::machine_catalog::direct(caps)
             && crate::send_network::network_capable(caps)

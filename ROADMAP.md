@@ -549,3 +549,5 @@ Completed items should be marked here only when behavior is usable end-to-end.
 - 2026-11-29 — native macOS menu bar uses the existing StencilCraft menu actions through shared `craft-menu`; state and shortcuts sync with editor focus, with the integrated window bar kept as fallback. Hosted validation pending.
 
 - 2026-12-25 — compact registration marks (#343, part): **Fit Marks to Design** in Print & Cut and `page.compact` in Print Then Cut sheets move the right and bottom marks in to the artwork; Type 2 is offered only for cutters that read four marks, and the CAMEO 4 Pro profile defaults to three. Bleed bands now print from the Print & Cut panel. Not verified on hardware; intermediate and segment marks remain open.
+
+- 2026-12-25 — the Send tab can have the cutter read Type 2 registration marks (#343, part): **Read Registration Marks** (off by default) and the `regmarks` parameter of `hardware.cut` use the same mark positions and checks as `cut --regmarks`. Standard send mode only; Type 1 marks are not offered. Not verified on hardware.

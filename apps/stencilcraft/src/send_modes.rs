@@ -521,7 +521,7 @@ impl StencilApp {
 
     /// The jobs a cut sends: the whole design in Standard mode, else one per enabled row.
     pub fn send_jobs(&self, send: bool) -> Vec<(Document, stencilcraft_engine::HardwareCommand)> {
-        self.jobs_for_command(self.cut_command(send))
+        self.jobs_for_command(self.with_regmarks(self.cut_command(send)))
     }
 
     pub(crate) fn jobs_for_command(

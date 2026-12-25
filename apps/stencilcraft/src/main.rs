@@ -7481,6 +7481,14 @@ impl StencilApp {
         if self.send.busy || jobs.is_empty() {
             return;
         }
+        if print_marks::reads_marks_twice(&jobs) {
+            self.send.summary = Some(vec![i18n::t(
+                "Only one job per cutter can read registration marks. Use Standard send mode \
+                 and queue a single copy, or turn off Read Registration Marks and queue the \
+                 design again.",
+            )]);
+            return;
+        }
         if jobs
             .iter()
             .any(|(_, command)| !machine_catalog::command_supported(command))
@@ -7564,6 +7572,8 @@ impl StencilApp {
             } else {
                 stencilcraft_ui_egui::CUT_BORDER_INSET_MM
             }),
+            // Only the jobs of a cut from the Send tab read marks (`with_regmarks`).
+            regmarks: None,
         }
     }
 
@@ -8043,6 +8053,7 @@ impl StencilApp {
             .show(ui);
         self.send_mode_ui(ui);
         Divider::horizontal().show(ui);
+        self.send_regmarks_ui(ui);
         let selected_connection = self.cutter_chosen();
         if selected_connection && !self.send.bbox_only {
             let _ = Text::new(
@@ -8073,7 +8084,7 @@ impl StencilApp {
         {
             self.send.summary = Some(self.encode_send_summary());
             if let Some(summary) = &mut self.send.summary {
-                summary.push("Legacy preview: action, tool, holder, passes and mirror are not reflected. Use Validate USB cut for the selected settings.".into());
+                summary.push("Legacy preview: action, tool, holder, passes, mirror and registration marks are not reflected. Use Validate USB cut for the selected settings.".into());
             }
         }
         #[cfg(not(target_arch = "wasm32"))]

@@ -497,9 +497,14 @@ pub(crate) fn reads_marks_twice(jobs: &[(Document, HardwareCommand)]) -> bool {
     jobs.iter().any(|(_, command)| match command {
         HardwareCommand::Cut {
             location,
+            bluetooth,
             regmarks: Some(_),
             ..
-        } => !cutters.insert(location.as_str()),
+        } => !cutters.insert(
+            bluetooth
+                .as_ref()
+                .map_or(location.as_str(), |b| b.address.as_str()),
+        ),
         _ => false,
     })
 }

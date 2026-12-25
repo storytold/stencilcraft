@@ -276,6 +276,8 @@ fn cut_program(
         .by_id(model)
         .ok_or_else(|| machine::MachineError::Config(format!("Unknown cutter {model}")))?;
     let clip = match clip_inset_mm {
+        // Marked jobs are never clipped: a design outside the marks is refused.
+        _ if regmarks.is_some() => None,
         None => None,
         Some(inset) if inset.is_finite() && *inset >= 0.0 => {
             let (w, h) = (doc.board.width_mm, doc.board.height_mm);

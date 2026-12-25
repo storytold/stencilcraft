@@ -195,7 +195,7 @@ recomputes and round-trips so a kerf build is always present in tests).
 - **Linux**: default desktop builds include Bluetooth and need `pkg-config` and
   the D-Bus development headers (`libdbus-1-dev` on Debian/Ubuntu). To build the
   desktop without Bluetooth, use `cargo build -p stencilcraft --no-default-features
-  --features usb`.
+  --features usb,serial`.
 - **Browser preview** — Install the wasm32-unknown-unknown target and Trunk, then
   run `trunk serve --locked` in `apps/stencilcraft`. See the
   [hosting notes](../packaging/web/README.md) for packaging and browser requirements.

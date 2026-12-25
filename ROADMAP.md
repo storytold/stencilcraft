@@ -102,6 +102,10 @@ Completed items should be marked here only when behavior is usable end-to-end.
 
 ## Progress log
 
+- 2026-12-25 — The desktop app sends to the generic HP-GL and DMPL cutters on a serial (COM)
+  port, with a choice of port, baud rate and flow control (#390). `hardware.serial_ports`
+  lists the ports and `hardware.cut` takes `serial:PORT`. Measured by a unit test of the
+  write loop against a fake port; not yet tried on a cutter.
 - 2026-12-24 — Tools › Barcode and QR code places Code 128 or QR artwork in one undo step
   (#338). The `generate_barcode` MCP tool and `generate.barcode` command use the same
   geometry. Adjacent dark modules share a contour so the cutter skips internal edges.

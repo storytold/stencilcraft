@@ -1,5 +1,6 @@
-//! Send › Network plotter: a plotter, print server or serial-to-Ethernet bridge at a typed
-//! `HOST:PORT`, for machines the Send tab has no USB or Bluetooth connection to.
+//! The Send tab's plotter sections, for machines it has no USB or Bluetooth connection to:
+//! the settings, then a serial port (`send_serial`) and a network plotter (a plotter, print
+//! server or serial-to-Ethernet bridge at a typed `HOST:PORT`).
 
 use craft_theme::TypeRole;
 use craft_ui::buttons::Button;
@@ -23,9 +24,20 @@ pub fn network_capable(caps: &Capabilities) -> bool {
 impl StencilApp {
     /// The network cut (or validation, when `send` is false) of the whole design.
     pub fn network_cut_command(&self, send: bool) -> HardwareCommand {
+        let typed = self.send.network_address.trim();
+        let location = if typed.starts_with("tcp:") {
+            typed.to_owned()
+        } else {
+            format!("tcp://{typed}")
+        };
+        self.plotter_cut_command(send, location)
+    }
+
+    /// The cut command for a plotter at `location`, without what only other cutters take.
+    pub(crate) fn plotter_cut_command(&self, send: bool, location: String) -> HardwareCommand {
         let mut command = self.cut_command(send);
         if let HardwareCommand::Cut {
-            location,
+            location: at,
             mat,
             bluetooth,
             depth,
@@ -40,13 +52,8 @@ impl StencilApp {
             ..
         } = &mut command
         {
-            let typed = self.send.network_address.trim();
-            *location = if typed.starts_with("tcp:") {
-                typed.to_owned()
-            } else {
-                format!("tcp://{typed}")
-            };
-            // This section offers none of these, so nothing left over from another cutter
+            *at = location;
+            // These sections offer none of these, so nothing left over from another cutter
             // applies. These machines show no cut border, so nothing is clipped either.
             *mat = Mat::None;
             *bluetooth = None;
@@ -70,17 +77,11 @@ impl StencilApp {
         self.jobs_for_command(self.network_cut_command(send))
     }
 
-    /// The address, the settings `caps` takes from the app, and the validate and send buttons.
-    pub fn network_send_ui(&mut self, ui: &mut egui::Ui, caps: &Capabilities) {
+    /// The settings `caps` takes from the app, then the serial and network sections.
+    pub fn plotter_send_ui(&mut self, ui: &mut egui::Ui, caps: &Capabilities) {
         Divider::horizontal().show(ui);
-        let _ = Text::new(i18n::t("Network plotter"))
+        let _ = Text::new(i18n::t("Plotter settings"))
             .role(TypeRole::BodyStrong)
-            .show(ui);
-        let label = i18n::t("Plotter address (host:port)");
-        let _ = Text::new(label.clone()).role(TypeRole::Label).show(ui);
-        let _ = TextField::new(label, Bind::bound(&mut self.send.network_address))
-            .placeholder("192.168.1.20:9100")
-            .id_salt("send-network-address")
             .show(ui);
 
         let actions = [
@@ -152,17 +153,35 @@ impl StencilApp {
         let (included, total) = crate::machine_catalog::make_export_counts(&self.engine.doc);
         if included < total {
             let _ = Text::new(i18n::t(
-                "The network cut can include paths that Export leaves out.",
+                "A direct cut can include paths that Export leaves out.",
             ))
             .show(ui);
         }
-        let ready = !self.send.network_address.trim().is_empty()
-            && (!grouped
-                || self
-                    .send
-                    .rows
-                    .iter()
-                    .any(|row| row.enabled && row.shapes > 0));
+        let rows_ready = !grouped
+            || self
+                .send
+                .rows
+                .iter()
+                .any(|row| row.enabled && row.shapes > 0);
+        if crate::send_serial::serial_capable(caps) {
+            self.serial_send_ui(ui, rows_ready);
+        }
+        self.network_send_ui(ui, rows_ready);
+    }
+
+    /// The address and the validate and send buttons.
+    fn network_send_ui(&mut self, ui: &mut egui::Ui, rows_ready: bool) {
+        Divider::horizontal().show(ui);
+        let _ = Text::new(i18n::t("Network plotter"))
+            .role(TypeRole::BodyStrong)
+            .show(ui);
+        let label = i18n::t("Plotter address (host:port)");
+        let _ = Text::new(label.clone()).role(TypeRole::Label).show(ui);
+        let _ = TextField::new(label, Bind::bound(&mut self.send.network_address))
+            .placeholder("192.168.1.20:9100")
+            .id_salt("send-network-address")
+            .show(ui);
+        let ready = rows_ready && !self.send.network_address.trim().is_empty();
         for (label, send) in [
             ("Validate network cut", false),
             ("Send cut over network", true),

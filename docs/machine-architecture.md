@@ -128,6 +128,11 @@ never sends a byte.
 | `file:PATH`, `stdout` | `FileTransport` | — | spool; not interactive |
 | — | `MockTransport`, `RecordingTransport` | — | scripted replies / dry-run capture for tests |
 
+The desktop app's COM port sends (`hardware.cut` with `serial:PORT`) do not use
+`SerialTransport`, which takes no flow control and gives up when a write waits five seconds.
+StencilCraft has its own `Transport` for them in `crates/machine/src/serial.rs` (feature
+`serial-port`); the bytes come from the same encoders.
+
 **Bluetooth.** The Bluetooth transports are behind the `bluetooth` feature and
 are opened by constructor, not by `TransportSpec`. Windows has none (issue #210).
 

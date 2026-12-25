@@ -8,7 +8,12 @@ description = "StencilCraft geometry adapter and browser diagnostics for craft-m
 
 [dependencies]
 craft-machine = { workspace = true }
+serde = { workspace = true }
 stencilcraft-geom = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Serial ports with flow control; no libudev, as in craft-machine.
+serialport = { version = "4", default-features = false, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { version = "0.2", optional = true }
@@ -21,6 +26,8 @@ web-sys = { version = "0.3", optional = true, features = [
 default = []
 bluetooth = ["craft-machine/bluetooth"]
 serial = ["craft-machine/serial"]
+# The desktop app's COM port sending (src/serial.rs).
+serial-port = ["dep:serialport"]
 usb = ["craft-machine/usb"]
 # Browser transports also need --cfg=web_sys_unstable_apis.
 webusb = ["craft-machine/webusb"]

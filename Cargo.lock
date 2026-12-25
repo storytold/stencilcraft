@@ -7208,6 +7208,8 @@ name = "stencilcraft-machine"
 version = "0.1.1"
 dependencies = [
  "craft-machine",
+ "serde",
+ "serialport",
  "stencilcraft-geom",
  "wasm-bindgen",
  "wasm-bindgen-futures",

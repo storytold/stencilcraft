@@ -607,10 +607,19 @@ On the desktop control socket, send each hardware command as a standalone reques
 The editor must accept a job before the frame timeout. A request that times out before acceptance cannot start later. An accepted job uses the document as it appeared at acceptance and runs on the connection thread. Wait for its final reply, which can take longer than the frame timeout. The editor checks for cancellation before dispatch and again before submitting the job to the driver. Once submitted, cancellation can stop the wait but cannot guarantee that the cutter will stop moving. If the client disconnects, check the cutter before retrying. Linux paired-device inventory needs no editor frame.
 
 `hardware.devices` enumerates connected cutter-vendor USB descriptors.
-`hardware.cut` takes `model` (catalog id), `location` (from discovery, or `tcp://HOST:PORT` for a network plotter), `mat`,
+`hardware.cut` takes `model` (catalog id), `location` (from discovery, `tcp://HOST:PORT` for a network plotter, or `serial:PORT`), `mat`,
 `force`, `speed`, optional AutoBlade `depth` (0–10), `tool`, `draw`, `holder`, `passes`, `mirror`, optional `bluetooth` ({`address`, `channel`, `ble`}, BLE on Linux and macOS, or experimental Classic RFCOMM on Linux), and `send` (defaults false). Matless jobs are bounded by the document board size. False validates visible document
 paths; **true physically submits the cut**. These commands do not change document
 history. USB requires the engine `usb` feature (enabled by the desktop).
+
+`hardware.serial_ports` lists this computer's serial (COM) ports without opening them, as
+`{"serial_ports": [{"location", "port", "product"}]}`. For an HP-GL or DMPL cutter on one of
+them, give `hardware.cut` the `location` `serial:PORT` (for example `serial:COM3`) and,
+optionally, `serial` ({`baud`, default 9600; `flow`: `none` (default), `hardware` or
+`software`}) matching the cutter's settings. `send: true` opens the port and writes the job,
+waiting while the cutter holds it off and giving up after two minutes with no data taken;
+`force` and `speed` are reported in `not_sent` as above. Both need the engine `serial`
+feature (on in the desktop; `--features serial` in the CLI). Not yet tried on a cutter.
 
 A network `location` needs no discovery and no build feature: `send: true` connects to that
 host and port and writes the job, giving up after five seconds without an answer. It is for

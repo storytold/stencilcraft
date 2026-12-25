@@ -30,6 +30,7 @@ vectorcraft-text = { workspace = true }
 [features]
 usb = ["stencilcraft-machine/usb"]
 bluetooth = ["stencilcraft-machine/bluetooth"]
+serial = ["stencilcraft-machine/serial-port"]
 
 [dev-dependencies]
 craft-raster-codecs = { workspace = true }

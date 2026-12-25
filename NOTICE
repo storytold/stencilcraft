@@ -10,6 +10,10 @@ Standalone components carry their own notices:
 - egui/eframe (UI): Copyright the egui contributors, MIT OR Apache-2.0.
 - serde, serde_json, log, thiserror: dual-licensed MIT OR Apache-2.0.
 
+- serialport 4.10.1 (serial ports, in the desktop app): Copyright the serialport-rs contributors, MPL-2.0
+  (https://www.mozilla.org/MPL/2.0/). Used unmodified; its source is at
+  https://crates.io/crates/serialport/4.10.1.
+
 Creative assets bundled in this repository are original works by StencilCraft
 contributors, licensed MIT OR Apache-2.0:
 

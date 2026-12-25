@@ -80,9 +80,10 @@ egui_kittest = { version = "0.37", features = ["eframe", "wgpu"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [features]
-default = ["usb", "bluetooth"]
+default = ["usb", "bluetooth", "serial"]
 usb = ["stencilcraft-engine/usb"]
 bluetooth = ["stencilcraft-engine/bluetooth"]
+serial = ["stencilcraft-engine/serial"]
 
 [lints]
 workspace = true

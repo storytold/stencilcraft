@@ -7483,9 +7483,9 @@ impl StencilApp {
         }
         if print_marks::reads_marks_twice(&jobs) {
             self.send.summary = Some(vec![i18n::t(
-                "Only one job per cutter can read registration marks. Use Standard send mode \
-                 and queue a single copy, or turn off Read Registration Marks and queue the \
-                 design again.",
+                "Only one job per cutter can read registration marks. Use Standard send mode, \
+                 remove the extra queued jobs, or turn off Read Registration Marks and queue \
+                 the design again.",
             )]);
             return;
         }

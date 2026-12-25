@@ -50,6 +50,15 @@ pub fn serial_port(device: &str) -> Result<Option<&str>, MachineError> {
             "`serial:` needs a port, for example serial:COM3 or serial:/dev/ttyUSB0".into(),
         ));
     }
+    // The CLI writes `serial:PATH@BAUD`; here the rate is its own setting.
+    if port
+        .rsplit_once('@')
+        .is_some_and(|(_, rate)| rate.parse::<u32>().is_ok())
+    {
+        return Err(MachineError::Config(format!(
+            "`{port}` ends in a baud rate; write `serial:PORT` and give the rate as `serial.baud`"
+        )));
+    }
     Ok(Some(port))
 }
 
@@ -236,8 +245,10 @@ mod device {
                 SerialFlow::Hardware => serialport::FlowControl::Hardware,
                 SerialFlow::Software => serialport::FlowControl::Software,
             };
-            let port = serialport::new(path, baud)
+            let mut port = serialport::new(path, baud)
                 .flow_control(flow)
+                // Windows leaves DTR low unless asked, and some adapters wait for it.
+                .dtr_on_open(true)
                 .timeout(WRITE_WAIT)
                 .open()
                 .map_err(|e| {
@@ -247,6 +258,10 @@ mod device {
                          (often the dialout or uucp group). ({e})"
                     ))
                 })?;
+            // Windows also drops RTS when it does not do the flow control.
+            if flow != serialport::FlowControl::Hardware {
+                let _ = port.write_request_to_send(true);
+            }
             Ok(Self {
                 port,
                 name: format!("serial:{path}@{baud}"),

@@ -288,6 +288,10 @@ impl StencilApp {
             return;
         }
         let jobs = self.chosen_jobs(true);
+        if jobs.is_empty() {
+            self.status = crate::i18n::t("Nothing to cut: no row is on.");
+            return;
+        }
         // A badly written network address would only fail once the queue was sent and gone.
         if let Some((_, stencilcraft_engine::HardwareCommand::Cut { location, .. })) = jobs.first()
             && let Err(error) = stencilcraft_machine::network_address(location)
@@ -410,9 +414,12 @@ impl StencilApp {
                 .show(ui)
                 .clicked()
             {
-                let network =
-                    self.network_machine() && !self.send.network_address.trim().is_empty();
-                if network || self.cutter_chosen() {
+                // Queued network jobs carry their address, whatever model is chosen now.
+                let networked = self.send.queue.iter().flat_map(|q| &q.jobs).all(|(_, c)| {
+                    matches!(c, stencilcraft_engine::HardwareCommand::Cut { location, .. }
+                        if location.starts_with("tcp:"))
+                });
+                if networked || self.cutter_chosen() {
                     let jobs = self.for_all_cutters(self.queue_jobs());
                     self.send.queue.clear();
                     self.start_hardware_jobs(jobs, crate::framework::root_wake(ui.ctx()));

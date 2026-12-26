@@ -18,8 +18,8 @@ pub const TRACE_USAGE: &str =
     "usage: stencilcraft-cli trace --in IMAGE|DOC.stencilcraft --out DOC.stencilcraft [--image ID]
        [--threshold PCT] [--despeckle PX] [--low-pass PX] [--high-pass PX]
        [--hue MIN:MAX] [--min-saturation PCT] [--smoothing PX] [--corner DEG]
-       [--mode all|outer|detach] [--remove-background TOL] [--dpi N] [--engrave]
-  Traces the placed image (the last one, or --image ID) into closed cut contours.";
+       [--mode all|outer|detach|centerline] [--min-branch-length PX] [--remove-background TOL] [--dpi N] [--engrave]
+  Traces the placed image (the last one, or --image ID) into cut contours or centerline paths.";
 
 fn flag_value<'a>(args: &'a [String], i: usize, flag: &str) -> Result<&'a str, String> {
     args.get(i + 1)
@@ -180,6 +180,7 @@ pub fn trace_command(args: &[String]) -> Result<(), String> {
             "--smoothing" => options.smoothing = number(args, i, arg)?,
             "--corner" => options.corner_threshold = number(args, i, arg)?,
             "--min-saturation" => min_saturation = number(args, i, arg)?,
+            "--min-branch-length" => options.min_branch_length = number(args, i, arg)?,
             "--hue" => {
                 let v = flag_value(args, i, arg)?;
                 let (lo, hi) = v
@@ -197,7 +198,12 @@ pub fn trace_command(args: &[String]) -> Result<(), String> {
                     "all" | "all-edges" => TraceMode::AllEdges,
                     "outer" | "outer-edge" => TraceMode::OuterEdge,
                     "detach" => TraceMode::Detach,
-                    other => return Err(format!("--mode {other}: expected all, outer or detach")),
+                    "centerline" => TraceMode::Centerline,
+                    other => {
+                        return Err(format!(
+                            "--mode {other}: expected all, outer, detach or centerline"
+                        ));
+                    }
                 };
             }
             "--remove-background" => background = Some(number(args, i, arg)?),

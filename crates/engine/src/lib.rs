@@ -322,7 +322,7 @@ pub enum Command {
         rotation_deg: Option<f64>,
     },
 
-    /// Trace a placed image into closed paths (`options` as
+    /// Trace a placed image into closed contours or centerline paths (`options` as
     /// `stencilcraft_raster::TraceOptions`; every field optional). Detach mode also
     /// clears the traced pixels from the image. `area` (millimetres: x, y, width, height)
     /// traces only that part of the image, as Silhouette's trace area does; `compound`
@@ -3230,27 +3230,39 @@ impl Engine {
             .iter()
             .rposition(|layer| layer.takes_new_shapes())
             .unwrap_or(0);
-        let mut ids = Vec::with_capacity(traced.contours.len());
+        let mut ids = Vec::with_capacity(traced.contours.len() + traced.centerlines.len());
         let mut traced_paths = Vec::new();
         if compound {
             let mut path = kurbo::BezPath::new();
-            for contour in &traced.contours {
-                path.extend(stencilcraft_raster::contour_path(
-                    contour,
-                    options.corner_threshold,
-                    map,
-                ));
+            if options.mode == stencilcraft_raster::TraceMode::Centerline {
+                for line in &traced.centerlines {
+                    path.extend(stencilcraft_raster::centerline_path(line, map));
+                }
+            } else {
+                for contour in &traced.contours {
+                    path.extend(stencilcraft_raster::contour_path(
+                        contour,
+                        options.corner_threshold,
+                        map,
+                    ));
+                }
             }
             if !path.elements().is_empty() {
                 traced_paths.push(path);
             }
         } else {
-            for contour in &traced.contours {
-                traced_paths.push(stencilcraft_raster::contour_path(
-                    contour,
-                    options.corner_threshold,
-                    map,
-                ));
+            if options.mode == stencilcraft_raster::TraceMode::Centerline {
+                for line in &traced.centerlines {
+                    traced_paths.push(stencilcraft_raster::centerline_path(line, map));
+                }
+            } else {
+                for contour in &traced.contours {
+                    traced_paths.push(stencilcraft_raster::contour_path(
+                        contour,
+                        options.corner_threshold,
+                        map,
+                    ));
+                }
             }
         }
         for path in traced_paths {
@@ -7690,6 +7702,56 @@ mod tests {
                 ))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn image_trace_centerline_adds_an_open_undoable_vector_path() {
+        let pixels = craft_raster_codecs::common::Pixels::from_fn(40, 20, |x, y| {
+            craft_raster_codecs::common::Pixel(if (5..35).contains(&x) && (8..12).contains(&y) {
+                [0, 0, 0, 255]
+            } else {
+                [255, 255, 255, 255]
+            })
+        });
+        let placed = stencilcraft_raster::place(&pixels, "stroke", 254.0).unwrap();
+        let mut engine = Engine::default();
+        let Effect::ImageAdded { id } = engine.run(Command::ImagePlace { image: placed }).unwrap()
+        else {
+            panic!("expected ImageAdded");
+        };
+        let ids = added(
+            engine
+                .run(Command::ImageTrace {
+                    id,
+                    options: stencilcraft_raster::TraceOptions {
+                        mode: stencilcraft_raster::TraceMode::Centerline,
+                        smoothing: 0.0,
+                        ..Default::default()
+                    },
+                    style: CutStyle::Cut,
+                    area: None,
+                    compound: true,
+                })
+                .unwrap(),
+        );
+        assert_eq!(ids.len(), 1);
+        let shape = engine.doc.get_shape(ids[0]).expect("traced shape");
+        assert!(
+            shape
+                .path
+                .elements()
+                .iter()
+                .any(|el| matches!(el, kurbo::PathEl::LineTo(..)))
+        );
+        assert!(
+            !shape
+                .path
+                .elements()
+                .iter()
+                .any(|el| matches!(el, kurbo::PathEl::ClosePath))
+        );
+        assert!(engine.undo());
+        assert!(engine.doc.get_shape(ids[0]).is_none());
     }
 
     /// An engine holding one 10 × 5 mm rectangle (id 1) at (10, 20) on a 200 × 100 board.

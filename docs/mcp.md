@@ -573,7 +573,7 @@ out or changed (labels, for example) is returned in `warnings`
 and printed to stderr by the CLI. A `.plt` file that holds another supported format, such as PostScript
 or PDF, is read as that format; other content that is not HP-GL is an error.
 
-`image_trace` turns a placed image into closed paths. `options` (all optional):
+`image_trace` turns a placed image into closed contours or centerline paths. `options` (all optional):
 
 | Option | Range | Default | Meaning |
 | --- | --- | --- | --- |
@@ -584,7 +584,8 @@ or PDF, is read as that format; other content that is not HP-GL is an error.
 | `colour_range` | `{hue_min, hue_max, min_saturation}` | none | trace by hue (degrees, wraps when min > max) instead of brightness |
 | `smoothing` | 0–50 px | 1 | simplification tolerance (0 keeps the pixel staircase) |
 | `corner_threshold` | 0–180° | 60 | vertices turning at least this much stay sharp; others are rounded |
-| `mode` | `all-edges`, `outer-edge`, `detach` | `all-edges` | outlines and holes; outlines only; or trace and remove the traced pixels from the image |
+| `mode` | `all-edges`, `outer-edge`, `detach`, `centerline` | `all-edges` | outlines and holes; outlines only; trace and remove traced pixels; or one path along each stroke centre |
+| `min_branch_length` | 0–10,000 px | 0 | in centerline mode, remove endpoint branches shorter than this length |
 
 `style` is `cut` (default) or `engrave`. Outer contours have positive shoelace area in
 document coordinates (y down) and holes negative. `image_remove_background` flood-fills

@@ -37,6 +37,10 @@ pub struct TraceDraft {
     pub low_pass: f64,
     /// Preview as outlines over the dimmed image instead of a solid fill.
     pub outline_preview: bool,
+    /// Show the centerline result in the live preview.
+    pub centerline_preview: bool,
+    /// Remove short endpoint branches in centerline mode (pixels).
+    pub min_branch_length: f64,
     /// Silhouette's Trace Quality, Low (0) to Max (4): how closely the outlines follow the
     /// pixels.
     pub quality: u8,
@@ -133,6 +137,8 @@ impl Default for TraceDraft {
             low_pass_on: false,
             low_pass: 2.0,
             outline_preview: false,
+            centerline_preview: false,
+            min_branch_length: 0.0,
             quality: 2,
         }
     }
@@ -164,6 +170,7 @@ impl TraceDraft {
                 0.0
             },
             mode,
+            min_branch_length: finite_in(self.min_branch_length, 0.0, 10_000.0, 0.0),
             smoothing: QUALITY_SMOOTHING
                 .get(usize::from(self.quality))
                 .copied()
@@ -290,14 +297,22 @@ fn build_piece(
     let (cw, ch) = crop.dimensions();
     let corners = area_corners([local_x0, local_y0, f64::from(cw) * sx, f64::from(ch) * sy])
         .map(|p| image.to_world(p));
-    if outline {
+    if outline || options.mode == TraceMode::Centerline {
         let traced = stencilcraft_raster::trace(&crop, options).map_err(|e| e.to_string())?;
         let map = |p: Point| image.to_world(Point::new(local_x0 + p.x * sx, local_y0 + p.y * sy));
-        let outlines = traced
-            .contours
-            .iter()
-            .map(|c| stencilcraft_raster::contour_path(c, options.corner_threshold, map))
-            .collect();
+        let outlines = if options.mode == TraceMode::Centerline {
+            traced
+                .centerlines
+                .iter()
+                .map(|line| stencilcraft_raster::centerline_path(line, map))
+                .collect()
+        } else {
+            traced
+                .contours
+                .iter()
+                .map(|c| stencilcraft_raster::contour_path(c, options.corner_threshold, map))
+                .collect()
+        };
         return Ok(Some(PreviewPiece {
             corners,
             mask: None,
@@ -345,7 +360,12 @@ impl StencilApp {
             self.trace_preview = None;
             return;
         };
-        let options = self.panels.trace.options(TraceMode::AllEdges);
+        let preview_mode = if self.panels.trace.centerline_preview {
+            TraceMode::Centerline
+        } else {
+            TraceMode::AllEdges
+        };
+        let options = self.panels.trace.options(preview_mode);
         let outline = self.panels.trace.outline_preview;
         let key = preview_key(&self.engine.doc, area, options, outline, preview_colour);
         if self.trace_preview.as_ref().is_some_and(|p| p.key == key) {
@@ -677,6 +697,22 @@ impl StencilApp {
                         .id_salt("trace-display")
                         .enabled(has_area)
                         .show(ui);
+                        let _ = Checkbox::new(Bind::bound(&mut draft.centerline_preview))
+                            .label("Preview centerline")
+                            .id_salt("trace-centerline-preview")
+                            .enabled(has_area)
+                            .show(ui);
+                        if draft.centerline_preview {
+                            number_enabled(
+                                ui,
+                                "trace-min-branch",
+                                "Min branch",
+                                &mut draft.min_branch_length,
+                                0.0..=1000.0,
+                                "{n} px",
+                                has_area,
+                            );
+                        }
                         labelled(ui, "Quality", |ui| {
                             let _ = Segmented::new(
                                 "Trace quality",
@@ -754,6 +790,7 @@ impl StencilApp {
                         ("Trace", TraceMode::AllEdges),
                         ("Trace Outer Edge", TraceMode::OuterEdge),
                         ("Trace and Detach", TraceMode::Detach),
+                        ("Trace Centerline", TraceMode::Centerline),
                     ] {
                         if button(ui, label, has_image && error.is_none()) {
                             action = Some(mode);
@@ -992,6 +1029,42 @@ mod tests {
         assert!(
             bounds.x0 >= 40.0 && bounds.x1 <= 60.0 && bounds.y0 >= 30.0 && bounds.y1 <= 50.0,
             "preview outlines must lie inside image bounds: {bounds:?}"
+        );
+    }
+
+    #[test]
+    fn centerline_mode_preview_draws_paths_instead_of_filling_the_mask() {
+        use craft_raster_codecs::common::{Pixel, Pixels};
+        let ctx = egui::Context::default();
+        let pixels = Pixels::from_fn(32, 16, |x, y| {
+            if (3..29).contains(&x) && (6..10).contains(&y) {
+                Pixel([0, 0, 0, 255])
+            } else {
+                Pixel([255, 255, 255, 255])
+            }
+        });
+        let image = stencilcraft_raster::place(&pixels, "stroke", 254.0).expect("placed");
+        let piece = build_piece(
+            &ctx,
+            &image,
+            [image.x_mm, image.y_mm, image.width_mm, image.height_mm],
+            &TraceOptions {
+                mode: TraceMode::Centerline,
+                smoothing: 0.0,
+                ..Default::default()
+            },
+            false,
+            egui::Color32::YELLOW,
+        )
+        .expect("piece")
+        .expect("overlap");
+        assert!(piece.mask.is_none());
+        assert_eq!(piece.outlines.len(), 1);
+        assert!(
+            piece.outlines[0]
+                .elements()
+                .iter()
+                .any(|el| matches!(el, kurbo::PathEl::LineTo(..)))
         );
     }
 }

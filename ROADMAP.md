@@ -71,7 +71,7 @@ Completed items should be marked here only when behavior is usable end-to-end.
   finite-geometry validation and journal-backed undo/redo that preserves StencilCraft
   metadata snapshots. The desktop exposes duplication for selected objects.
 - [ ] Add pen and node editing; continue expanding path construction and editing. The desktop supports click, box and lasso selection, additive multi-select, drag-to-move, Pathfinder operations, alignment/distribution, and primary-shape rotate/scale controls.
-- [x] Add image import and threshold silhouette trace-to-path workflow for PNG/JPEG, with a configurable threshold and geometry/resource limits; full-color tracing and embedded raster editing remain open. Object › Fit Image to Board centres a placed image at its pixel aspect ratio in one undo step (automation: `image.fit-board`).
+- [x] Add image import and threshold silhouette trace-to-path workflow for PNG/JPEG, with configurable threshold, contour and centerline modes, endpoint branch filtering and geometry/resource limits; full-color tracing and embedded raster editing remain open. Object › Fit Image to Board centres a placed image at its pixel aspect ratio in one undo step (automation: `image.fit-board`).
 - [x] Add the laser Fill (sweep scan lines) and Raster (per-operation image luminance)
   strategies to the document, engine, G-code export and operation settings, with
   strategy-aware membership and byte parity across desktop, CLI and MCP.

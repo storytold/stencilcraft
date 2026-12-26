@@ -19,8 +19,8 @@ pub use palette::{MAX_COLOURS, colour_masks, hex, palette, reduce_colours};
 mod corners;
 pub use corners::detect_page_corners;
 pub use trace::{
-    ColourRange, Contour, TraceMode, TraceOptions, TraceOutput, contour_path, has_transparency,
-    trace, trace_mask,
+    Centerline, ColourRange, Contour, TraceMode, TraceOptions, TraceOutput, centerline_path,
+    contour_path, has_transparency, trace, trace_mask,
 };
 
 /// Largest encoded file accepted.

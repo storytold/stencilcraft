@@ -20,7 +20,8 @@ pub fn network_address(device: &str) -> Result<Option<&str>, MachineError> {
         .unwrap_or(rest)
         .trim_end_matches('/');
     let complete = address.rsplit_once(':').is_some_and(|(host, port)| {
-        !host.is_empty() && port.parse::<u16>().is_ok_and(|port| port != 0)
+        // A slash is left over from another scheme, such as `http://`.
+        !host.is_empty() && !host.contains('/') && port.parse::<u16>().is_ok_and(|port| port != 0)
     });
     if !complete {
         return Err(MachineError::Config(format!(

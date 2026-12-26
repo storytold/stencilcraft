@@ -255,8 +255,10 @@ is no discovery: the address is typed.
 - CLI: `cut --device tcp://192.168.1.20:9100`, for any model with an encoder.
 - Desktop: with a GP-GL, HP-GL or DMPL model chosen (Graphtec CE and the generic
   plotters), the Send tab has a **Network plotter** section. It takes the address, then
-  **Validate network cut** before **Send cut over network**. It sends the whole design;
-  send modes, the job queue and the Machine menu's Cut and Test Cut are not offered for it.
+  **Validate network cut** before **Send cut over network**. Send modes, the **Job queue**
+  and Machine › **Test Cut** and **Cut** use the same address. A queued job keeps the address
+  it was added with. There is no status query over the network: the GP-GL, HP-GL and DMPL
+  drivers define none.
 - Engine and MCP: `hardware.cut` with the address as `location` and `send: true`.
 
 `hardware.cut` sends over the network to GP-GL, HP-GL and DMPL models only. Encoder and

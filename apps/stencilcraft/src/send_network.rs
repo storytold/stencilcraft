@@ -21,6 +21,24 @@ pub fn network_capable(caps: &Capabilities) -> bool {
 }
 
 impl StencilApp {
+    /// Whether the chosen machine is reached by a typed network address only.
+    pub(crate) fn network_machine(&self) -> bool {
+        crate::machine_catalog::caps(self.send.model)
+            .is_some_and(|c| !crate::machine_catalog::direct(c) && network_capable(c))
+    }
+
+    /// The jobs a cut sends to the chosen machine, over the network or its direct connection.
+    pub(crate) fn chosen_jobs(
+        &self,
+        send: bool,
+    ) -> Vec<(stencilcraft_doc::Document, HardwareCommand)> {
+        if self.network_machine() {
+            self.network_jobs(send)
+        } else {
+            self.send_jobs(send)
+        }
+    }
+
     /// The network cut (or validation, when `send` is false) of the whole design.
     pub fn network_cut_command(&self, send: bool) -> HardwareCommand {
         let mut command = self.cut_command(send);
@@ -177,5 +195,40 @@ impl StencilApp {
                 self.start_hardware_jobs(jobs, crate::framework::root_wake(ui.ctx()));
             }
         }
+        self.send_queue_ui(ui);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stencilcraft_engine::Command;
+
+    #[test]
+    fn a_queued_network_job_keeps_its_address_when_all_usb_cutters_are_chosen() {
+        let mut app = StencilApp::new(None);
+        app.send.model = "generic-hpgl";
+        app.send.network_address = "192.168.1.20:9100".into();
+        app.run_command(Command::ShapeAddRect {
+            x: 10.0,
+            y: 10.0,
+            width: 30.0,
+            height: 20.0,
+        });
+        app.queue_current(1);
+
+        app.send.model = "cameo-4";
+        app.send.devices = vec![
+            ("1-1".into(), "cameo-4".into(), "Cameo 4".into()),
+            ("1-2".into(), "cameo-4".into(), "Cameo 4".into()),
+        ];
+        app.send.all_cutters = true;
+        let jobs = app.for_all_cutters(app.queue_jobs());
+        assert_eq!(jobs.len(), 1);
+        assert!(matches!(
+            &jobs[0].1,
+            HardwareCommand::Cut { location, model, .. }
+                if location == "tcp://192.168.1.20:9100" && model == "generic-hpgl"
+        ));
     }
 }

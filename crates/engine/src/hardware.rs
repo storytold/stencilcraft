@@ -76,7 +76,28 @@ pub enum HardwareCommand {
         /// does: lines are clipped there and the parts outside are not cut. Omitted cuts all.
         #[serde(default)]
         clip_inset_mm: Option<f64>,
+        /// Silhouette: have the cutter find these printed registration marks before it cuts,
+        /// and place the cut from the first one. Omitted reads no marks.
+        #[serde(default)]
+        regmarks: Option<RegistrationMarks>,
     },
+}
+
+/// Printed registration marks, millimetres, with the keys of `machine.dry_run`'s `regmarks`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct RegistrationMarks {
+    /// Mark spacing across the material and along the feed.
+    pub width: f64,
+    pub length: f64,
+    /// The first (top-left) mark's position on the page.
+    pub x: f64,
+    pub y: f64,
+    /// Search for the marks optically.
+    #[serde(default)]
+    pub search: bool,
+    /// Four marks; implies `search`.
+    #[serde(default)]
+    pub quad: bool,
 }
 
 /// A Bluetooth endpoint. For LE, `address` is the `location` discovery returned. For Classic
@@ -233,6 +254,7 @@ fn cut_program(
         weld,
         track_enhancing,
         clip_inset_mm,
+        regmarks,
         ..
     } = command
     else {
@@ -254,6 +276,8 @@ fn cut_program(
         .by_id(model)
         .ok_or_else(|| machine::MachineError::Config(format!("Unknown cutter {model}")))?;
     let clip = match clip_inset_mm {
+        // Marked jobs are never clipped: a design outside the marks is refused.
+        _ if regmarks.is_some() => None,
         None => None,
         Some(inset) if inset.is_finite() && *inset >= 0.0 => {
             let (w, h) = (doc.board.width_mm, doc.board.height_mm);
@@ -349,6 +373,15 @@ fn cut_program(
         closed_overcut_mm: *overcut_mm,
         weld: *weld,
         track_enhancing: *track_enhancing,
+        // The dry run below refuses cutters without the sensor and designs outside the marks.
+        registration: regmarks.map(|r| machine::Registration {
+            width_mm: r.width,
+            length_mm: r.length,
+            origin_right_mm: r.x,
+            origin_down_mm: r.y,
+            search: r.search || r.quad,
+            quad: r.quad,
+        }),
         ..Default::default()
     };
     let program = machine::dry_run(caps, &job)?;
@@ -874,6 +907,7 @@ mod tests {
             track_enhancing: false,
             packet_bytes: None,
             clip_inset_mm: None,
+            regmarks: None,
         };
         assert!(run(&stencilcraft_doc::Document::default(), &command).is_err());
     }
@@ -907,6 +941,7 @@ mod tests {
             track_enhancing: false,
             packet_bytes: None,
             clip_inset_mm: None,
+            regmarks: None,
         };
         assert!(run(&engine.doc, &command).is_ok());
         if let HardwareCommand::Cut { force, .. } = &mut command {
@@ -976,6 +1011,7 @@ mod tests {
             track_enhancing: false,
             packet_bytes: None,
             clip_inset_mm: None,
+            regmarks: None,
         };
         assert!(run(&engine.doc, &command).is_err());
         engine.run(crate::Command::DocumentSetBoard {
@@ -1023,6 +1059,7 @@ mod tests {
             track_enhancing: false,
             packet_bytes: None,
             clip_inset_mm: None,
+            regmarks: None,
         };
         let first = execute(&engine.doc, &command, &AtomicBool::new(false))?;
         if let HardwareCommand::Cut { passes, .. } = &mut command {

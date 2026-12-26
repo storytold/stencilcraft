@@ -608,7 +608,9 @@ The editor must accept a job before the frame timeout. A request that times out 
 
 `hardware.devices` enumerates connected cutter-vendor USB descriptors.
 `hardware.cut` takes `model` (catalog id), `location` (from discovery, or `tcp://HOST:PORT` for a network plotter), `mat`,
-`force`, `speed`, optional AutoBlade `depth` (0–10), `tool`, `draw`, `holder`, `passes`, `mirror`, optional `bluetooth` ({`address`, `channel`, `ble`}, BLE on Linux and macOS, or experimental Classic RFCOMM on Linux), and `send` (defaults false). Matless jobs are bounded by the document board size. False validates visible document
+`force`, `speed`, optional AutoBlade `depth` (0–10), `tool`, `draw`, `holder`, `passes`, `mirror`, optional `bluetooth` ({`address`, `channel`, `ble`}, BLE on Linux and macOS, or experimental Classic RFCOMM on Linux), optional `regmarks` ({`width`, `length`, `x`, `y`, `search`, `quad`} in mm, as in
+`machine.dry_run`; Silhouette models with a registration sensor only, and not with `mirror`: the
+cutter finds the printed marks before it cuts, and the design must lie inside them; not tried on a cutter), and `send` (defaults false). Matless jobs are bounded by the document board size. False validates visible document
 paths; **true physically submits the cut**. These commands do not change document
 history. USB requires the engine `usb` feature (enabled by the desktop).
 

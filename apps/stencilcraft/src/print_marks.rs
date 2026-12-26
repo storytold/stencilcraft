@@ -8,6 +8,8 @@ use craft_ui::layout_components::Row;
 use craft_ui::sections::Panel;
 use eframe::egui;
 use stencilcraft_doc::Document;
+use stencilcraft_engine::HardwareCommand;
+use stencilcraft_engine::hardware::RegistrationMarks;
 use stencilcraft_geom::Shape as _;
 
 use crate::panels::{button, hint, labelled, number_enabled};
@@ -32,6 +34,8 @@ pub struct MarkSettings {
     pub print_cut_lines: bool,
     /// Compact marks: the right and bottom marks move in to the design.
     pub compact: bool,
+    /// Send tab: have the cutter find the marks before it cuts.
+    pub read_on_send: bool,
 }
 
 impl Default for MarkSettings {
@@ -46,6 +50,7 @@ impl Default for MarkSettings {
             four_marks: false,
             print_cut_lines: false,
             compact: false,
+            read_on_send: false,
         }
     }
 }
@@ -232,9 +237,9 @@ impl StencilApp {
         )
     }
 
-    /// The `cut --regmarks W,L,X,Y` value for the design page's marks: their width and length
-    /// and the first mark's position, millimetres.
-    pub fn regmarks_value(&self) -> String {
+    /// The box of the design page's marks, millimetres: its size is their spacing and its
+    /// corner the first mark's position.
+    fn regmarks_box(&self) -> stencilcraft_geom::Rect {
         let marks = self.shown_marks();
         let art = self.compact_art();
         let page = stencilcraft_layout::PageOptions {
@@ -246,8 +251,92 @@ impl StencilApp {
             compact: art.is_some(),
             ..stencilcraft_layout::PageOptions::default()
         };
-        let b = stencilcraft_layout::marks_box(&page, art);
+        stencilcraft_layout::marks_box(&page, art)
+    }
+
+    /// The `cut --regmarks W,L,X,Y` value for those marks.
+    pub fn regmarks_value(&self) -> String {
+        let b = self.regmarks_box();
         format!("{:.2},{:.2},{:.2},{:.2}", b.width(), b.height(), b.x0, b.y0)
+    }
+
+    /// Whether Send can have the chosen cutter read the shown marks: Type 2 only, the layout
+    /// `cut` has a confirmed first-mark position for.
+    fn can_send_regmarks(&self) -> bool {
+        self.prefs.print_cut_marks
+            && self.send.model != machine_catalog::DESIGN_ONLY
+            && self.reads_marks()
+            && self.shown_marks().four_marks
+    }
+
+    /// The marks a cut from the Send tab reads first: `cut --regmarks W,L,X,Y --regmark-quad`.
+    fn send_regmarks(&self) -> Option<RegistrationMarks> {
+        (self.prefs.marks.read_on_send && self.can_send_regmarks()).then(|| {
+            let b = self.regmarks_box();
+            RegistrationMarks {
+                width: b.width(),
+                length: b.height(),
+                x: b.x0,
+                y: b.y0,
+                search: true,
+                quad: true,
+            }
+        })
+    }
+
+    /// `command` reading the marks first, when the Send tab asks for that.
+    pub(crate) fn with_regmarks(&self, mut command: HardwareCommand) -> HardwareCommand {
+        if let Some(marks) = self.send_regmarks()
+            && let HardwareCommand::Cut {
+                regmarks,
+                clip_inset_mm,
+                ..
+            } = &mut command
+        {
+            *regmarks = Some(marks);
+            // As `cut`: a line outside the marks is refused, not clipped at the cut border.
+            *clip_inset_mm = None;
+        }
+        command
+    }
+
+    /// The Send tab's choice to read the marks, shown with marks on for a cutter with a
+    /// sensor.
+    pub(crate) fn send_regmarks_ui(&mut self, ui: &mut egui::Ui) {
+        if !self.prefs.print_cut_marks
+            || self.send.model == machine_catalog::DESIGN_ONLY
+            || !self.reads_marks()
+        {
+            return;
+        }
+        let can = self.can_send_regmarks();
+        let shown = self.prefs.marks.read_on_send && can;
+        let mut on = shown;
+        let _ = Checkbox::new(Bind::bound(&mut on))
+            .label(crate::i18n::t("Read Registration Marks"))
+            .id_salt("send-regmarks")
+            .enabled(can)
+            .show(ui);
+        if !can {
+            hint(
+                ui,
+                &crate::i18n::t(
+                    "Send reads only Type 2 (four) marks. Line Type 1 marks up by hand.",
+                ),
+            );
+        } else if on {
+            hint(
+                ui,
+                &crate::i18n::t(
+                    "The cutter looks for the marks, then cuts. Keep Length and Thickness at \
+                     their defaults. Use Standard send mode. Not tried on a cutter.",
+                ),
+            );
+        }
+        if on != shown {
+            self.prefs.marks.read_on_send = on;
+            self.save_prefs();
+        }
     }
 
     /// Shapes and images that reach into the marks (outside the safe area).
@@ -284,9 +373,10 @@ impl StencilApp {
             };
             crate::i18n::fill(
                 "Print the page at 100 % (no fit to page) and load it with the marks at the top \
-                 left. Send does not read the marks yet: cut with stencilcraft-cli cut --in <file> \
-                 --model {model} --regmarks {marks} --regmark-quad. Keep Length and Thickness at \
-                 their defaults, which cut assumes. Not tried on a cutter.",
+                 left. Turn on Read Registration Marks in the Send tab, or cut with \
+                 stencilcraft-cli cut --in <file> --model {model} --regmarks {marks} \
+                 --regmark-quad. Keep Length and Thickness at their defaults, which both assume. \
+                 Not tried on a cutter.",
                 &[("model", model), ("marks", &self.regmarks_value())],
             )
         } else {
@@ -296,6 +386,11 @@ impl StencilApp {
             )
         };
         let (mut print, mut defaults) = (false, false);
+        // Defaults resets the marks; the Send tab's reading choice stays.
+        let default_marks = MarkSettings {
+            read_on_send: marks.read_on_send,
+            ..MarkSettings::default()
+        };
         let _ = Panel::new("Print & Cut")
             .id_salt("stencilcraft-print-cut-panel")
             .show(ui, |ui, _| {
@@ -363,11 +458,7 @@ impl StencilApp {
                 }
                 Row::new().show(ui, |ui, _| {
                     print = button(ui, "Print…", on);
-                    defaults = button(
-                        ui,
-                        "Defaults",
-                        on && marks != crate::print_marks::MarkSettings::default(),
-                    );
+                    defaults = button(ui, "Defaults", on && marks != default_marks);
                 });
                 hint(ui, &how_to_cut);
             });
@@ -378,7 +469,7 @@ impl StencilApp {
             marks.compact = compact;
         }
         if defaults {
-            marks = MarkSettings::default();
+            marks = default_marks;
         }
         let valid = [
             marks.length_mm,
@@ -399,10 +490,55 @@ impl StencilApp {
     }
 }
 
+/// Whether two of `jobs` read registration marks on the same cutter. Each job searches for
+/// them, and the one before it has already moved the material past its cut.
+pub(crate) fn reads_marks_twice(jobs: &[(Document, HardwareCommand)]) -> bool {
+    let mut cutters = std::collections::HashSet::new();
+    jobs.iter().any(|(_, command)| match command {
+        HardwareCommand::Cut {
+            location,
+            bluetooth,
+            regmarks: Some(_),
+            ..
+        } => !cutters.insert(
+            bluetooth
+                .as_ref()
+                .map_or(location.as_str(), |b| b.address.as_str()),
+        ),
+        _ => false,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use stencilcraft_engine::Command;
+
+    #[test]
+    fn send_reads_type_two_marks_and_not_type_one() {
+        let mut app = StencilApp::new(None);
+        app.select_machine("cameo-5-alpha");
+        app.run_command(Command::ShapeAddRect {
+            x: 40.0,
+            y: 40.0,
+            width: 10.0,
+            height: 10.0,
+        });
+        app.prefs.print_cut_marks = true;
+        app.prefs.marks = MarkSettings {
+            read_on_send: true,
+            ..MarkSettings::default()
+        };
+        let searches = |app: &StencilApp| {
+            let jobs = app.send_jobs(false);
+            let (doc, command) = jobs.first().expect("job");
+            let bytes = stencilcraft_engine::hardware::plot_data(doc, command).expect("encodes");
+            bytes.windows(6).any(|w| w == b"TB124,")
+        };
+        assert!(!searches(&app), "Type 1 has no confirmed mark position");
+        app.prefs.marks.four_marks = true;
+        assert!(searches(&app), "the cut starts with the four-mark search");
+    }
 
     #[test]
     fn clearance_includes_bleed_only_for_filled_shapes() {

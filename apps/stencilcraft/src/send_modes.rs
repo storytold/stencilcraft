@@ -396,7 +396,10 @@ impl StencilApp {
             {
                 if self.cutter_chosen() {
                     let jobs = self.for_all_cutters(self.queue_jobs());
-                    self.send.queue.clear();
+                    // A queue that is refused for its registration marks is kept.
+                    if !crate::print_marks::reads_marks_twice(&jobs) {
+                        self.send.queue.clear();
+                    }
                     self.start_hardware_jobs(jobs, crate::framework::root_wake(ui.ctx()));
                 } else {
                     self.status = "choose a cutter in the Send tab first".to_string();
@@ -521,7 +524,7 @@ impl StencilApp {
 
     /// The jobs a cut sends: the whole design in Standard mode, else one per enabled row.
     pub fn send_jobs(&self, send: bool) -> Vec<(Document, stencilcraft_engine::HardwareCommand)> {
-        self.jobs_for_command(self.cut_command(send))
+        self.jobs_for_command(self.with_regmarks(self.cut_command(send)))
     }
 
     pub(crate) fn jobs_for_command(

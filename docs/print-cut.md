@@ -62,12 +62,17 @@ read marks, or with no cutter chosen. Cricut marks have a fixed layout, so Cricu
 machines refuse it in the sheet options, where the bleed must also be 2 mm or
 less.
 
-The desktop **Send** tab does not make the cutter read marks. For Type 2 the panel
-shows the `stencilcraft-cli cut --regmarks W,L,X,Y --regmark-quad` command with
-the numbers for the current marks (see [`machine.md`](machine.md)). `cut` tells
+For Type 2 marks the desktop **Send** tab has **Read Registration Marks** (off until
+you turn it on). The cut then starts with the four-mark search, using the same mark
+spacing, first-mark position and checks as
+`stencilcraft-cli cut --regmarks W,L,X,Y --regmark-quad`; the panel shows that command
+with the numbers for the current marks (see [`machine.md`](machine.md)). A design
+outside the marks is refused, not clipped, and mirroring is refused. One job per cutter
+can read the marks, so set Send mode to Standard. **Test Cut** and **Save plot data…**
+do not read them. Both Send and `cut` tell
 the cutter 20 mm by 0.5 mm marks, which are
 [Silhouette's defaults](https://silhouetteamerica.freshdesk.com/support/solutions/articles/35000273900-troubleshooting-silhouette-go),
-so keep length and thickness there. For Type 1 the panel shows no command: the
+so keep length and thickness there. For Type 1 neither Send nor the panel offers it: the
 app draws the square outside the mark box, while
 [inkscape-silhouette](https://github.com/fablabnbg/inkscape-silhouette/blob/main/render_silhouette_regmarks.py)
 draws it inside, with its outer corner on the first position, so which position to

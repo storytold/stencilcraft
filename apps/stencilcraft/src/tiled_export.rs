@@ -101,6 +101,9 @@ mod desktop {
             let past = stencilcraft_tiling::shapes_past_board(&working);
             let sheets = stencilcraft_tiling::tile_document_with(&working, options)
                 .map_err(|e| e.to_string())?;
+            if sheets.is_empty() {
+                return Err(i18n::t("No sheets contain artwork.").to_string());
+            }
             Ok((sheets, past))
         }
 
@@ -206,7 +209,7 @@ mod desktop {
             }
         }
 
-        /// Export with the dialog's settings: remember them, ask for the folder and write
+        /// Ask for the folder and remember the settings only after successfully writing
         /// the sheets. Settings that cannot be tiled write nothing and leave the dialog
         /// open with the reason.
         pub(crate) fn accept_tiled_export(&mut self) {
@@ -221,19 +224,18 @@ mod desktop {
                 }
             };
             self.tiled_export = None;
-            if self.prefs.tiled_sheets != draft {
-                self.prefs.tiled_sheets = draft;
-                self.save_prefs();
-            }
             let Some(dir) = self.picker.folder() else {
                 return;
             };
-            self.write_tiled_sheets(&sheets, past, &dir);
+            if self.write_tiled_sheets(&sheets, past, &dir) && self.prefs.tiled_sheets != draft {
+                self.prefs.tiled_sheets = draft;
+                self.save_prefs();
+            }
         }
 
         /// Write `sheet_NN.svg` for every sheet and `preview.svg` into `dir`, and report
         /// the result on the status line.
-        fn write_tiled_sheets(&mut self, sheets: &[Document], past: usize, dir: &std::path::Path) {
+        fn write_tiled_sheets(&mut self, sheets: &[Document], past: usize, dir: &std::path::Path) -> bool {
             let mut saved = 0usize;
             let mut failed = 0usize;
             let mut first_error: Option<String> = None;
@@ -267,6 +269,7 @@ mod desktop {
                     stencilcraft_svg::SvgError::Write(format!("{}: {e}", preview_path.display()))
                 })
             });
+            let complete = failed == 0 && preview.is_ok();
             self.status = match (failed, first_error, preview) {
                 (0, _, Ok(())) => format!(
                     "exported {saved} tiled sheets and preview.svg to {}",
@@ -290,6 +293,7 @@ mod desktop {
             if let Some(warning) = crate::tiling_past_page_warning(past) {
                 self.status = format!("{}. {warning}", self.status);
             }
+            complete
         }
     }
 
@@ -433,6 +437,22 @@ mod desktop {
             assert!(app.tiled_export.is_some(), "the dialog stays to be fixed");
             assert_eq!(app.prefs.tiled_sheets, TiledSheetPrefs::default());
             assert!(app.status.contains("overlap"), "status: {}", app.status);
+            let _ = std::fs::remove_dir_all(dir);
+        }
+
+        #[test]
+        fn a_failed_write_keeps_the_last_successful_settings() {
+            let mut app = app_with_square();
+            let dir = scratch_dir("failed-write");
+            let file = dir.join("not-a-folder");
+            std::fs::write(&file, b"occupied").unwrap();
+            app.picker = Picker::scripted([Pick::Path(file)]);
+            app.handle_menu_action(TopMenuAction::ExportTiledSvg);
+            let old = app.prefs.tiled_sheets;
+            app.tiled_export.as_mut().unwrap().draft.marks = !old.marks;
+            app.accept_tiled_export();
+            assert_eq!(app.prefs.tiled_sheets, old);
+            assert!(app.status.contains("failed"), "{}", app.status);
             let _ = std::fs::remove_dir_all(dir);
         }
 

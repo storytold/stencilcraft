@@ -129,6 +129,7 @@ impl StencilApp {
                 let jobs = self.for_all_cutters(self.chosen_jobs(true));
                 if jobs.is_empty() {
                     self.status = crate::i18n::t("Nothing to cut: no row is on.");
+                    return;
                 }
                 self.start_hardware_jobs(jobs, crate::framework::root_wake(ctx));
             }

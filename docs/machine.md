@@ -257,7 +257,8 @@ is no discovery: the address is typed.
   plotters), the Send tab has a **Network plotter** section. It takes the address, then
   **Validate network cut** before **Send cut over network**. Send modes, the **Job queue**
   and Machine › **Test Cut** and **Cut** use the same address. A queued job keeps the address
-  it was added with. There is no status query over the network: the GP-GL, HP-GL and DMPL
+  it was added with. A job leaves the queue once the cutter gets it: if the send stops, the
+  jobs not sent stay in their order, and a job that broke off part way is not sent again. There is no status query over the network: the GP-GL, HP-GL and DMPL
   drivers define none.
 - Engine and MCP: `hardware.cut` with the address as `location` and `send: true`.
 

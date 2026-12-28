@@ -231,4 +231,69 @@ mod tests {
                 if location == "tcp://192.168.1.20:9100" && model == "generic-hpgl"
         ));
     }
+
+    #[test]
+    fn an_interrupted_queue_keeps_the_unsent_jobs_in_order() {
+        let mut app = StencilApp::new(None);
+        app.run_command(Command::ShapeAddRect {
+            x: 10.0,
+            y: 10.0,
+            width: 30.0,
+            height: 20.0,
+        });
+        app.send.network_address = "192.168.1.20:9100".into();
+        for (title, model) in [
+            ("Alpha", "cameo-4"),
+            ("Bravo", "generic-hpgl"),
+            ("Charlie", "cameo-4"),
+        ] {
+            app.engine.doc.meta.title = title.into();
+            app.send.model = model;
+            app.queue_current(1);
+        }
+        app.send.model = "cameo-4";
+        app.send.devices = vec![
+            ("1-1".into(), "cameo-4".into(), "Cameo 4".into()),
+            ("1-2".into(), "cameo-4".into(), "Cameo 4".into()),
+        ];
+        app.send.all_cutters = true;
+        let names = |app: &StencilApp| {
+            app.queue_plan()
+                .into_iter()
+                .map(|q| q.name)
+                .collect::<Vec<_>>()
+        };
+        // Stands in for the cutters: the first `ok` jobs go through, the next one fails.
+        let send = |app: &mut StencilApp, ok: usize, part_way: bool| {
+            app.send.queue_sent = Some(app.queue_plan());
+            let jobs = crate::send_modes::queued_jobs(&app.queue_plan());
+            let mut calls = 0;
+            let result = crate::run_jobs(
+                &Default::default(),
+                &app.send.handover,
+                jobs,
+                |_, _, handed_over| {
+                    calls += 1;
+                    if calls > ok {
+                        *handed_over = part_way;
+                        return Err("connection lost".into());
+                    }
+                    Ok(stencilcraft_engine::Effect::Hardware(
+                        serde_json::json!({"sent": true}),
+                    ))
+                },
+            );
+            assert!(result.is_err());
+            app.settle_queue()
+        };
+
+        // The network job cannot connect: it and the jobs after it stay, and are not copied to
+        // the cutters a second time.
+        send(&mut app, 1, false);
+        assert_eq!(names(&app), ["Bravo", "Charlie", "Alpha", "Charlie"]);
+        // It breaks off part way: it leaves the queue and is named.
+        let lines = send(&mut app, 0, true);
+        assert_eq!(names(&app), ["Charlie", "Alpha", "Charlie"]);
+        assert!(lines.iter().any(|line| line.contains("Bravo")));
+    }
 }

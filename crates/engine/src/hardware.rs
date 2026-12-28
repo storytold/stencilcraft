@@ -113,7 +113,18 @@ pub fn run_cancellable(
     command: &HardwareCommand,
     cancel: &AtomicBool,
 ) -> Result<Effect, EngineError> {
-    execute(doc, command, cancel)
+    run_tracked(doc, command, cancel, &mut false)
+}
+
+/// As [`run_cancellable`], and sets `handed_over` just before the job goes to the cutter's
+/// driver: an error after that may leave part of the job in the cutter.
+pub fn run_tracked(
+    doc: &stencilcraft_doc::Document,
+    command: &HardwareCommand,
+    cancel: &AtomicBool,
+    handed_over: &mut bool,
+) -> Result<Effect, EngineError> {
+    execute_tracked(doc, command, cancel, handed_over)
         .map(Effect::Hardware)
         .map_err(|e| EngineError::Invalid(e.to_string()))
 }
@@ -127,10 +138,20 @@ fn check_cancellation(cancel: &AtomicBool) -> Result<(), machine::MachineError> 
     Ok(())
 }
 
+#[cfg(test)]
 fn execute(
     doc: &stencilcraft_doc::Document,
     command: &HardwareCommand,
     cancel: &AtomicBool,
+) -> Result<serde_json::Value, machine::MachineError> {
+    execute_tracked(doc, command, cancel, &mut false)
+}
+
+fn execute_tracked(
+    doc: &stencilcraft_doc::Document,
+    command: &HardwareCommand,
+    cancel: &AtomicBool,
+    handed_over: &mut bool,
 ) -> Result<serde_json::Value, machine::MachineError> {
     check_cancellation(cancel)?;
     if matches!(command, HardwareCommand::BluetoothDevices) {
@@ -178,9 +199,9 @@ fn execute(
         return Ok(reply);
     }
     if let Some(address) = network {
-        send_network(caps, address, &job, cancel)
+        send_network(caps, address, &job, cancel, handed_over)
     } else if let Some(target) = bluetooth {
-        send_bluetooth(caps, target, &job, cancel)
+        send_bluetooth(caps, target, &job, cancel, handed_over)
     } else {
         send_usb(
             caps,
@@ -188,6 +209,7 @@ fn execute(
             &job,
             packet_bytes.unwrap_or(machine::AUTO_PACKET_BYTES),
             cancel,
+            handed_over,
         )
     }
 }
@@ -362,6 +384,7 @@ fn send_network(
     address: &str,
     job: &machine::CutJob,
     cancel: &AtomicBool,
+    handed_over: &mut bool,
 ) -> Result<serde_json::Value, machine::MachineError> {
     let transport = machine::TransportSpec::Tcp(address.to_string())
         .open()
@@ -378,6 +401,7 @@ fn send_network(
         })?;
     let mut driver = machine::MachineDriver::new(caps.clone(), transport);
     check_cancellation(cancel)?;
+    *handed_over = true;
     let report = driver
         .send(job, &mut machine::NoHooks)
         .map_err(|e| match e {
@@ -564,6 +588,7 @@ fn send_usb(
     job: &machine::CutJob,
     packet: usize,
     cancel: &AtomicBool,
+    handed_over: &mut bool,
 ) -> Result<serde_json::Value, machine::MachineError> {
     let devices = machine::list_usb_devices()?;
     let device = devices
@@ -582,6 +607,7 @@ fn send_usb(
         machine::PacketTransport::new(machine::UsbTransport::open(Some(location))?, packet);
     let mut driver = machine::MachineDriver::new(caps.clone(), Box::new(transport));
     check_cancellation(cancel)?;
+    *handed_over = true;
     let report = driver.send(job, &mut machine::NoHooks)?;
     Ok(serde_json::json!({"sent":true,"bytes":report.bytes,"firmware":report.version}))
 }
@@ -595,6 +621,7 @@ fn send_usb(
     _: &machine::CutJob,
     _: usize,
     _: &AtomicBool,
+    _: &mut bool,
 ) -> Result<serde_json::Value, machine::MachineError> {
     devices()
 }
@@ -634,6 +661,7 @@ fn send_bluetooth(
     target: &BluetoothTarget,
     job: &machine::CutJob,
     cancel: &AtomicBool,
+    handed_over: &mut bool,
 ) -> Result<serde_json::Value, machine::MachineError> {
     if target.ble {
         check_ble_preview()?;
@@ -658,6 +686,7 @@ fn send_bluetooth(
     }
     let mut driver = machine::MachineDriver::new(caps.clone(), transport);
     check_cancellation(cancel)?;
+    *handed_over = true;
     let report = driver.send(job, &mut machine::NoHooks)?;
     let mut result =
         serde_json::json!({"sent":true,"bytes":report.bytes,"firmware":report.version});
@@ -788,6 +817,7 @@ fn send_bluetooth(
     _: &BluetoothTarget,
     _: &machine::CutJob,
     _: &AtomicBool,
+    _: &mut bool,
 ) -> Result<serde_json::Value, machine::MachineError> {
     Err(machine::MachineError::Config(
         "Bluetooth requires a Linux, macOS, or Windows build with Bluetooth enabled".into(),

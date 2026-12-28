@@ -7470,6 +7470,7 @@ impl StencilApp {
     }
 
     /// Run cut jobs one after another in the background (a by-colour send has one per row).
+    /// False when nothing was started.
     pub fn start_hardware_jobs(
         &mut self,
         jobs: Vec<(
@@ -7477,17 +7478,15 @@ impl StencilApp {
             stencilcraft_engine::HardwareCommand,
         )>,
         wake: craft_host::Wake,
-    ) {
+    ) -> bool {
         if self.send.busy || jobs.is_empty() {
-            return;
+            return false;
         }
-        if print_marks::reads_marks_twice(&jobs) {
-            self.send.summary = Some(vec![i18n::t(
-                "Only one job per cutter can read registration marks. Use Standard send mode, \
-                 remove the extra queued jobs, or turn off Read Registration Marks and queue \
-                 the design again.",
-            )]);
-            return;
+        if let Some(reason) = print_marks::marks_refusal(&jobs) {
+            // The status line too: the Send tab may be closed.
+            self.status = reason.clone();
+            self.send.summary = Some(vec![reason]);
+            return false;
         }
         if jobs
             .iter()
@@ -7496,7 +7495,7 @@ impl StencilApp {
             self.send.summary = Some(vec![i18n::t(
                 "The selected machine has no direct connection for this job.",
             )]);
-            return;
+            return false;
         }
         self.send.busy = true;
         let result = self.send.hardware_result.clone();
@@ -7520,7 +7519,9 @@ impl StencilApp {
         if let Err(error) = spawned {
             self.send.busy = false;
             self.send.summary = Some(vec![error.to_string()]);
+            return false;
         }
+        true
     }
 
     /// Run a hardware command on `doc` in the background (the test cut sends its own design).

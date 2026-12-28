@@ -67,8 +67,9 @@ you turn it on). The cut then starts with the four-mark search, using the same m
 spacing, first-mark position and checks as
 `stencilcraft-cli cut --regmarks W,L,X,Y --regmark-quad`; the panel shows that command
 with the numbers for the current marks (see [`machine.md`](machine.md)). A design
-outside the marks is refused, not clipped, and mirroring is refused. One job per cutter
-can read the marks, so set Send mode to Standard. **Test Cut** and **Save plot data…**
+outside the marks is refused, not clipped, and mirroring is refused. A cutter that reads
+the marks takes one job per send, so set Send mode to Standard and queue one copy and no other
+job for it (the same model reached by USB and by Bluetooth counts as one cutter). **Test Cut** and **Save plot data…**
 do not read them. Both Send and `cut` tell
 the cutter 20 mm by 0.5 mm marks, which are
 [Silhouette's defaults](https://silhouetteamerica.freshdesk.com/support/solutions/articles/35000273900-troubleshooting-silhouette-go),

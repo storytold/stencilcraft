@@ -490,22 +490,69 @@ impl StencilApp {
     }
 }
 
-/// Whether two of `jobs` read registration marks on the same cutter. Each job searches for
-/// them, and the one before it has already moved the material past its cut.
-pub(crate) fn reads_marks_twice(jobs: &[(Document, HardwareCommand)]) -> bool {
-    let mut cutters = std::collections::HashSet::new();
-    jobs.iter().any(|(_, command)| match command {
+/// Whether a cutter that reads registration marks gets a second job among the `commands` that
+/// move material: the first cut leaves the sheet where a later search, or a later cut placed
+/// without marks, no longer fits it. USB and Bluetooth give no identity in common, so the same
+/// model reached both ways counts as one cutter.
+pub(crate) fn marks_conflict<'a>(commands: impl Iterator<Item = &'a HardwareCommand>) -> bool {
+    let cuts: Vec<_> = commands
+        .filter_map(|command| match command {
+            HardwareCommand::Cut {
+                model,
+                location,
+                bluetooth,
+                regmarks,
+                send: true,
+                ..
+            } => {
+                let (link, at) = match bluetooth {
+                    Some(b) => (Some(b.ble), b.address.as_str()),
+                    None => (None, location.as_str()),
+                };
+                Some((link, at, model, regmarks.is_some()))
+            }
+            _ => None,
+        })
+        .collect();
+    cuts.iter()
+        .enumerate()
+        .filter(|(_, cut)| cut.3)
+        .any(|(i, &(link, at, model, _))| {
+            cuts.iter().enumerate().any(|(j, other)| {
+                i != j
+                    && if link == other.0 {
+                        at == other.1
+                    } else {
+                        model == other.2
+                    }
+            })
+        })
+}
+
+pub(crate) fn one_job_for_marks() -> String {
+    crate::i18n::t(
+        "A cutter that reads registration marks takes one job per send. Use Standard send mode \
+         and one copy, send this job by itself, or turn off Read Registration Marks and queue \
+         the design again.",
+    )
+}
+
+/// Why none of `jobs` may be sent, when registration marks rule one of them out. Checked before
+/// the first goes out, so a later one is not refused with the sheet already cut.
+pub(crate) fn marks_refusal(jobs: &[(Document, HardwareCommand)]) -> Option<String> {
+    if marks_conflict(jobs.iter().map(|(_, command)| command)) {
+        return Some(one_job_for_marks());
+    }
+    jobs.iter().find_map(|(doc, command)| match command {
         HardwareCommand::Cut {
-            location,
-            bluetooth,
+            model,
             regmarks: Some(_),
+            send: true,
             ..
-        } => !cutters.insert(
-            bluetooth
-                .as_ref()
-                .map_or(location.as_str(), |b| b.address.as_str()),
-        ),
-        _ => false,
+        } => stencilcraft_engine::hardware::plot_data(doc, command)
+            .err()
+            .map(|error| format!("{model}: {error}")),
+        _ => None,
     })
 }
 
@@ -538,6 +585,78 @@ mod tests {
         assert!(!searches(&app), "Type 1 has no confirmed mark position");
         app.prefs.marks.four_marks = true;
         assert!(searches(&app), "the cut starts with the four-mark search");
+    }
+
+    #[test]
+    fn a_cutter_that_reads_marks_takes_one_job_per_send() {
+        let mut app = StencilApp::new(None);
+        app.select_machine("cameo-5-alpha");
+        app.run_command(Command::ShapeAddRect {
+            x: 40.0,
+            y: 40.0,
+            width: 10.0,
+            height: 10.0,
+        });
+        app.prefs.print_cut_marks = true;
+        app.prefs.marks = MarkSettings {
+            read_on_send: true,
+            four_marks: true,
+            ..MarkSettings::default()
+        };
+        let marked = app.send_jobs(true).remove(0).1;
+        // `marked`, or an ordinary job, at another USB location or Bluetooth address.
+        let job = |reads: bool, at: &str, ble: bool, name: &str| {
+            let mut command = marked.clone();
+            if let HardwareCommand::Cut {
+                model,
+                location,
+                bluetooth,
+                regmarks,
+                ..
+            } = &mut command
+            {
+                *model = name.into();
+                *location = at.into();
+                *bluetooth = ble.then(|| stencilcraft_engine::hardware::BluetoothTarget {
+                    address: at.into(),
+                    channel: 1,
+                    ble,
+                });
+                if !reads {
+                    *regmarks = None;
+                }
+            }
+            command
+        };
+        let a = job(true, "1-1", false, "cameo-5-alpha");
+        let plain = job(false, "1-1", false, "cameo-5-alpha");
+        let other = job(false, "1-2", false, "cameo-5-alpha");
+        let wireless = job(false, "AA", true, "cameo-5-alpha");
+        let another_model = job(false, "AA", true, "cameo-4");
+        for (jobs, refused) in [
+            ([&a, &plain], true),
+            ([&plain, &a], true),
+            ([&a, &a], true),
+            ([&a, &wireless], true),
+            ([&plain, &plain], false),
+            ([&a, &other], false),
+            ([&a, &another_model], false),
+        ] {
+            assert_eq!(marks_conflict(jobs.into_iter()), refused, "{jobs:?}");
+        }
+        let validate = app.send_jobs(false).remove(0).1;
+        assert!(!marks_conflict([&validate, &validate].into_iter()));
+
+        // A second copy is refused when added; a queue that holds one anyway is kept.
+        app.queue_current(2);
+        assert!(app.send.queue.is_empty());
+        app.queue_current(1);
+        app.send.queue[0].repeat = 2;
+        app.status.clear();
+        app.send_queue(crate::framework::root_wake(&egui::Context::default()));
+        assert_eq!(app.send.queue.len(), 1);
+        assert!(!app.send.busy);
+        assert_eq!(app.status, one_job_for_marks());
     }
 
     #[test]

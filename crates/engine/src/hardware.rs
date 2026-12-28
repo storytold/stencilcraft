@@ -76,8 +76,9 @@ pub enum HardwareCommand {
         /// does: lines are clipped there and the parts outside are not cut. Omitted cuts all.
         #[serde(default)]
         clip_inset_mm: Option<f64>,
-        /// Silhouette: have the cutter find these printed registration marks before it cuts,
-        /// and place the cut from the first one. Omitted reads no marks.
+        /// Silhouette: place the cut from these printed registration marks. With `search` or
+        /// `quad` the cutter looks for them first; else line the first one up by hand. The
+        /// design is never clipped, so not with `clip_inset_mm`. Omitted reads no marks.
         #[serde(default)]
         regmarks: Option<RegistrationMarks>,
     },
@@ -276,9 +277,14 @@ fn cut_program(
         .by_id(model)
         .ok_or_else(|| machine::MachineError::Config(format!("Unknown cutter {model}")))?;
     let clip = match clip_inset_mm {
-        // Marked jobs are never clipped: a design outside the marks is refused.
-        _ if regmarks.is_some() => None,
         None => None,
+        // A design outside the marks is refused, so dropping the caller's border would cut
+        // more than asked.
+        Some(_) if regmarks.is_some() => {
+            return Err(machine::MachineError::Config(
+                "A cut with registration marks cannot be clipped: give regmarks or clip_inset_mm, not both".into(),
+            ));
+        }
         Some(inset) if inset.is_finite() && *inset >= 0.0 => {
             let (w, h) = (doc.board.width_mm, doc.board.height_mm);
             if !(w.is_finite() && h.is_finite()) || inset * 2.0 >= w.min(h) {

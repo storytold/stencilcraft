@@ -287,6 +287,17 @@ impl StencilApp {
             self.status = format!("the queue holds at most {MAX_QUEUE} jobs");
             return;
         }
+        let jobs = self.send_jobs(true);
+        let queued = self
+            .send
+            .queue
+            .iter()
+            .flat_map(|q| (0..q.repeat).flat_map(move |_| q.jobs.iter()));
+        let added = (0..times.clamp(1, 99)).flat_map(|_| jobs.iter());
+        if crate::print_marks::marks_conflict(queued.chain(added).map(|(_, command)| command)) {
+            self.status = crate::print_marks::one_job_for_marks();
+            return;
+        }
         let name =
             crate::doc_tabs::tab_name(self.open_path.as_deref(), &self.engine.doc.meta.title);
         self.send.queue.push(QueuedJob {
@@ -295,7 +306,7 @@ impl StencilApp {
             } else {
                 name
             },
-            jobs: self.send_jobs(true),
+            jobs,
             repeat: times.clamp(1, 99),
         });
         self.status = format!("{} in the queue", self.send.queue.len());
@@ -339,6 +350,14 @@ impl StencilApp {
             .iter()
             .flat_map(|q| (0..q.repeat).flat_map(move |_| q.jobs.iter().cloned()))
             .collect()
+    }
+
+    /// Send the queue. It is kept when nothing was started.
+    pub(crate) fn send_queue(&mut self, wake: craft_host::Wake) {
+        let jobs = self.for_all_cutters(self.queue_jobs());
+        if self.start_hardware_jobs(jobs, wake) {
+            self.send.queue.clear();
+        }
     }
 
     /// The Send tab's job queue: add the open design, see and remove queued ones, send all.
@@ -395,12 +414,7 @@ impl StencilApp {
                 .clicked()
             {
                 if self.cutter_chosen() {
-                    let jobs = self.for_all_cutters(self.queue_jobs());
-                    // A queue that is refused for its registration marks is kept.
-                    if !crate::print_marks::reads_marks_twice(&jobs) {
-                        self.send.queue.clear();
-                    }
-                    self.start_hardware_jobs(jobs, crate::framework::root_wake(ui.ctx()));
+                    self.send_queue(crate::framework::root_wake(ui.ctx()));
                 } else {
                     self.status = "choose a cutter in the Send tab first".to_string();
                 }

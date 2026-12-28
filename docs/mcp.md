@@ -613,10 +613,11 @@ paths; **true physically submits the cut**. These commands do not change documen
 history. USB requires the engine `usb` feature (enabled by the desktop).
 
 `hardware.serial_ports` lists this computer's serial (COM) ports without opening them, as
-`{"serial_ports": [{"location", "port", "product"}]}`. For an HP-GL or DMPL cutter on one of
+`{"serial_ports": [{"location", "port", "product", "identity"}]}`. For an HP-GL or DMPL cutter on one of
 them, give `hardware.cut` the `location` `serial:PORT` (for example `serial:COM3`) and,
 optionally, `serial` ({`baud`, default 9600; `flow`: `none` (default), `hardware` or
-`software`}) matching the cutter's settings. `send: true` opens the port and writes the job,
+`software`; `identity` from the list, so the send is refused when another device has taken the
+port name) matching the cutter's settings. `send: true` opens the port and writes the job,
 waiting while the cutter holds it off and giving up after two minutes with no data taken;
 `force` and `speed` are reported in `not_sent` as above. Both need the engine `serial`
 feature (on in the desktop; `--features serial` in the CLI). Not yet tried on a cutter.

@@ -262,7 +262,11 @@ that appear as a COM port, can be sent to from the desktop app. It is in the def
 
 While the cutter holds the computer off, the send waits; it gives up after two minutes with
 no data taken. **Machine › Cancel** stops sending and drops what still waits in the port
-driver, but does not stop the cutter, so check it before sending again. Without flow control
+driver (the message says so when the driver refuses), but does not stop the cutter, so check it
+before sending again. The app remembers which device a port name stood for when it was listed or
+first sent to, and refuses to send once another device holds the name, until the ports are listed
+again. Adapters without a USB serial number and built-in ports cannot be told apart this way,
+and a name that is not in the list, such as a symlink, is not checked. Without flow control
 a long job can overrun a cutter's buffer. Sent bytes do not mean the cutter has finished.
 
 On Linux the user needs access to the port, often through the `dialout` or `uucp` group.

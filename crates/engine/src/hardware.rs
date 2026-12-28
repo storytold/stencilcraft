@@ -98,12 +98,16 @@ pub struct BluetoothTarget {
 }
 
 /// The line settings of a `serial:PORT` cutter; they have to match the cutter's own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SerialSettings {
     #[serde(default = "default_baud")]
     pub baud: u32,
     #[serde(default)]
     pub flow: machine::SerialFlow,
+    /// The `identity` `hardware.serial_ports` gave for the port: the send is refused when
+    /// another device holds the name by then. Omitted sends to whatever holds it.
+    #[serde(default)]
+    pub identity: Option<String>,
 }
 
 impl Default for SerialSettings {
@@ -111,6 +115,7 @@ impl Default for SerialSettings {
         Self {
             baud: default_baud(),
             flow: machine::SerialFlow::None,
+            identity: None,
         }
     }
 }
@@ -228,8 +233,11 @@ fn execute(
     if let Some(address) = network {
         send_network(caps, address, &job, cancel)
     } else if let Some(port) = serial_port {
-        let settings = serial.unwrap_or_default();
+        let settings = serial.clone().unwrap_or_default();
         check_cancellation(cancel)?;
+        if let Some(expected) = &settings.identity {
+            machine::check_serial_identity(port, expected, &machine::list_serial_ports()?)?;
+        }
         let report =
             machine::send_serial(caps, port, settings.baud, settings.flow, &program, cancel)?;
         let mut reply = serde_json::json!({"sent":true,"bytes":report.bytes});
@@ -248,7 +256,8 @@ fn execute(
     }
 }
 
-/// `{"serial_ports": [{location, port, product}]}`; `location` goes into `hardware.cut`.
+/// `{"serial_ports": [{location, port, product, identity}]}`; `location` goes into
+/// `hardware.cut`, `identity` into its `serial` settings.
 fn serial_ports() -> Result<serde_json::Value, machine::MachineError> {
     let ports: Vec<_> = machine::list_serial_ports()?
         .into_iter()
@@ -257,6 +266,7 @@ fn serial_ports() -> Result<serde_json::Value, machine::MachineError> {
                 "location": format!("serial:{}", p.port),
                 "port": p.port,
                 "product": p.product,
+                "identity": p.identity,
             })
         })
         .collect();

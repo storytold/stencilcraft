@@ -31,6 +31,27 @@ pub struct SerialPortEntry {
     pub port: String,
     /// What a USB adapter calls itself.
     pub product: Option<String>,
+    /// What the system says is on the port, to notice when the name passes to another device.
+    /// Ports without a USB serial number can look alike.
+    pub identity: String,
+}
+
+/// Refuse when `port` no longer holds the device `expected` names.
+pub fn check_serial_identity(
+    port: &str,
+    expected: &str,
+    ports: &[SerialPortEntry],
+) -> Result<(), MachineError> {
+    if ports
+        .iter()
+        .any(|p| p.port == port && p.identity == expected)
+    {
+        return Ok(());
+    }
+    Err(MachineError::Config(format!(
+        "The device on {port} is not the one this job was prepared for, or it is gone, so nothing \
+         was written to it. Check which cutter is connected, then list the serial ports again."
+    )))
 }
 
 /// Whether the app may send this machine's jobs to a serial port: the HP-GL and DMPL cutters,
@@ -69,12 +90,25 @@ pub fn list_serial_ports() -> Result<Vec<SerialPortEntry>, MachineError> {
         .map_err(|e| MachineError::Transport(format!("Could not list serial ports: {e}")))?;
     let mut ports: Vec<_> = found
         .into_iter()
-        .map(|info| SerialPortEntry {
-            port: info.port_name,
-            product: match info.port_type {
-                serialport::SerialPortType::UsbPort(usb) => usb.product,
-                _ => None,
-            },
+        .map(|info| {
+            let identity = match &info.port_type {
+                serialport::SerialPortType::UsbPort(usb) => format!(
+                    "usb {:04x}:{:04x} serial={} product={}",
+                    usb.vid,
+                    usb.pid,
+                    usb.serial_number.as_deref().unwrap_or_default(),
+                    usb.product.as_deref().unwrap_or_default(),
+                ),
+                other => format!("{other:?}"),
+            };
+            SerialPortEntry {
+                port: info.port_name,
+                product: match info.port_type {
+                    serialport::SerialPortType::UsbPort(usb) => usb.product,
+                    _ => None,
+                },
+                identity,
+            }
         })
         .collect();
     // Shorter names first, so COM2 comes before COM10.
@@ -147,6 +181,8 @@ mod pump {
         fn push(&mut self, data: &[u8]) -> std::io::Result<usize>;
         /// Wait a moment for the cutter to take more.
         fn pause(&mut self);
+        /// Drop what still waits in the driver.
+        fn discard(&mut self) -> std::io::Result<()>;
     }
 
     /// Why a job did not all go out, after `sent` bytes were written.
@@ -155,6 +191,42 @@ mod pump {
         Cancelled { sent: usize },
         Stalled { sent: usize },
         Failed { sent: usize, error: Error },
+    }
+
+    /// Discard the output still waiting for a job of `total` bytes to `port` that did not all
+    /// go out, and say what may have reached the cutter.
+    pub fn give_up(
+        line: &mut dyn Line,
+        stop: Stop,
+        total: usize,
+        port: &str,
+        stall: Duration,
+    ) -> String {
+        let discarded = line.discard();
+        let (reason, sent) = match stop {
+            Stop::Cancelled { sent } => ("Sending was cancelled".to_string(), sent),
+            Stop::Stalled { sent } => (
+                format!(
+                    "The cutter took no data for {} seconds. Check the baud rate and flow \
+                     control against the cutter's settings",
+                    stall.as_secs()
+                ),
+                sent,
+            ),
+            Stop::Failed { sent, error } => (format!("{port}: {error}"), sent),
+        };
+        let rest = match discarded {
+            Ok(()) => {
+                "Part of the job may already be in the cutter: check it before sending again."
+                    .to_string()
+            }
+            Err(error) => format!(
+                "The output still waiting in the port driver could not be discarded ({error}), \
+                 so more of the job may still reach the cutter: stop it at its panel and check \
+                 it before sending again."
+            ),
+        };
+        format!("{reason}, after {sent} of {total} bytes went to the port. {rest}")
     }
 
     /// Write all of `data` and wait for the driver to pass it on. A full buffer or a write
@@ -218,7 +290,7 @@ mod device {
     use craft_machine::{MachineError, Transport};
 
     use super::SerialFlow;
-    use super::pump::{Line, Stop, pump};
+    use super::pump::{Line, give_up, pump};
 
     /// How long one write may block before Cancel is looked at again.
     const WRITE_WAIT: Duration = Duration::from_millis(500);
@@ -283,6 +355,11 @@ mod device {
         fn pause(&mut self) {
             std::thread::sleep(POLL);
         }
+
+        fn discard(&mut self) -> std::io::Result<()> {
+            self.clear(serialport::ClearBuffer::Output)
+                .map_err(std::io::Error::from)
+        }
     }
 
     impl Transport for SerialLink<'_> {
@@ -291,23 +368,12 @@ mod device {
                 return Ok(data.len());
             };
             // What still waits in the driver must not go out after the job was given up.
-            let _ = self.port.clear(serialport::ClearBuffer::Output);
-            let (reason, sent) = match stop {
-                Stop::Cancelled { sent } => ("Sending was cancelled".to_string(), sent),
-                Stop::Stalled { sent } => (
-                    format!(
-                        "The cutter took no data for {} seconds. Check the baud rate and flow \
-                         control against the cutter's settings",
-                        STALL.as_secs()
-                    ),
-                    sent,
-                ),
-                Stop::Failed { sent, error } => (format!("{}: {error}", self.name), sent),
-            };
-            Err(MachineError::Transport(format!(
-                "{reason}, after {sent} of {} bytes went to the port. Part of the job may already \
-                 be in the cutter: check it before sending again.",
-                data.len()
+            Err(MachineError::Transport(give_up(
+                &mut self.port,
+                stop,
+                data.len(),
+                &self.name,
+                STALL,
             )))
         }
 
@@ -328,7 +394,8 @@ mod device {
 
 #[cfg(test)]
 mod tests {
-    use super::pump::{Line, Stop, pump};
+    use super::pump::{Line, Stop, give_up, pump};
+    use super::{SerialPortEntry, check_serial_identity};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
@@ -338,6 +405,8 @@ mod tests {
         received: Vec<u8>,
         queued: usize,
         writes: usize,
+        /// The driver refuses to discard its output.
+        stuck: bool,
     }
 
     impl Line for Slow {
@@ -359,6 +428,14 @@ mod tests {
         fn pause(&mut self) {
             self.queued = self.queued.saturating_sub(70);
         }
+
+        fn discard(&mut self) -> std::io::Result<()> {
+            if self.stuck {
+                return Err(std::io::ErrorKind::Unsupported.into());
+            }
+            self.queued = 0;
+            Ok(())
+        }
     }
 
     #[test]
@@ -375,5 +452,29 @@ mod tests {
         let stop = pump(&mut line, &data, &cancel, Duration::from_secs(60)).unwrap_err();
         assert!(matches!(stop, Stop::Cancelled { sent: 0 }));
         assert!(line.received.is_empty());
+    }
+
+    #[test]
+    fn a_failed_discard_is_reported_and_another_device_is_refused() {
+        for stuck in [false, true] {
+            let mut line = Slow {
+                queued: 9,
+                stuck,
+                ..Slow::default()
+            };
+            let stop = Stop::Cancelled { sent: 9 };
+            let message = give_up(&mut line, stop, 20, "serial:COM3", Duration::from_secs(1));
+            assert_eq!(message.contains("could not be discarded"), stuck);
+        }
+
+        let ports = [SerialPortEntry {
+            port: "COM3".into(),
+            product: None,
+            identity: "usb 0001:0002 serial=A product=".into(),
+        }];
+        let check = |port, expected| check_serial_identity(port, expected, &ports);
+        assert!(check("COM3", "usb 0001:0002 serial=A product=").is_ok());
+        assert!(check("COM3", "usb 0001:0002 serial=B product=").is_err());
+        assert!(check("COM4", "usb 0001:0002 serial=A product=").is_err());
     }
 }

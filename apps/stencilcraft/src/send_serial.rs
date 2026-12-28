@@ -27,15 +27,34 @@ pub fn serial_capable(caps: &Capabilities) -> bool {
 impl StencilApp {
     /// The serial cut (or validation, when `send` is false) of the whole design.
     pub fn serial_cut_command(&self, send: bool) -> HardwareCommand {
-        let location = format!("serial:{}", self.send.serial_port.trim());
+        let port = self.send.serial_port.trim();
+        let location = format!("serial:{port}");
+        let identity = self.send.serial_devices.get(port).cloned();
         let mut command = self.plotter_cut_command(send, location);
         if let HardwareCommand::Cut { serial, .. } = &mut command {
             *serial = Some(SerialSettings {
                 baud: self.send.serial_baud,
                 flow: self.send.serial_flow,
+                identity,
             });
         }
         command
+    }
+
+    /// Remember what is on the chosen port, unless that is already known, so every row of this
+    /// send and every later one is checked against the same device.
+    fn bind_serial_port(&mut self) {
+        let port = self.send.serial_port.trim();
+        if self.send.serial_devices.contains_key(port) {
+            return;
+        }
+        // A list that cannot be read leaves the port unchecked; opening it reports what is wrong.
+        let found = stencilcraft_machine::list_serial_ports()
+            .ok()
+            .and_then(|ports| ports.into_iter().find(|p| p.port == port));
+        if let Some(found) = found {
+            self.send.serial_devices.insert(found.port, found.identity);
+        }
     }
 
     /// The port, its line settings, and the validate and send buttons. `rows_ready` is false
@@ -113,6 +132,9 @@ impl StencilApp {
                 .show(ui)
                 .clicked()
             {
+                if send {
+                    self.bind_serial_port();
+                }
                 let jobs = self.jobs_for_command(self.serial_cut_command(send));
                 self.start_hardware_jobs(jobs, crate::framework::root_wake(ui.ctx()));
             }

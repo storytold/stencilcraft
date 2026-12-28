@@ -4,8 +4,8 @@ pub use craft_machine::*;
 
 mod serial;
 pub use serial::{
-    DEFAULT_BAUD, SerialFlow, SerialPortEntry, list_serial_ports, send_serial, serial_capable,
-    serial_port,
+    DEFAULT_BAUD, SerialFlow, SerialPortEntry, check_serial_identity, list_serial_ports,
+    send_serial, serial_capable, serial_port,
 };
 
 /// Convert flattened document geometry into millimetre paths for the driver.

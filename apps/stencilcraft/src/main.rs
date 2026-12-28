@@ -2421,6 +2421,8 @@ pub struct SendTab {
     pub network_address: String,
     /// Serial (COM) ports found, as (name, label), then the chosen port and its line settings.
     pub serial_ports: Vec<(String, String)>,
+    /// The device each port name stood for when it was found or first sent to.
+    pub serial_devices: std::collections::HashMap<String, String>,
     pub serial_port: String,
     pub serial_baud: u32,
     pub serial_flow: stencilcraft_machine::SerialFlow,
@@ -2476,6 +2478,7 @@ impl Default for SendTab {
             bluetooth_channel: 1,
             network_address: String::new(),
             serial_ports: Vec::new(),
+            serial_devices: Default::default(),
             serial_port: String::new(),
             serial_baud: stencilcraft_machine::DEFAULT_BAUD,
             serial_flow: stencilcraft_machine::SerialFlow::None,
@@ -7603,6 +7606,16 @@ impl StencilApp {
                                     None => port.to_owned(),
                                 };
                                 Some((port.to_owned(), label))
+                            })
+                            .collect();
+                        // Listing the ports again confirms what is on them now.
+                        self.send.serial_devices = ports
+                            .iter()
+                            .filter_map(|p| {
+                                Some((
+                                    p["port"].as_str()?.to_owned(),
+                                    p["identity"].as_str()?.to_owned(),
+                                ))
                             })
                             .collect();
                         if self.send.serial_port.is_empty()

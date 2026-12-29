@@ -1102,16 +1102,21 @@ impl StencilApp {
                 let _ = Checkbox::new(Bind::bound(&mut marks))
                     .label(crate::i18n::t("Include registration marks"))
                     .show(ui);
-                match &sheets {
-                    Ok(count) => hint(
-                        ui,
-                        &crate::i18n::fill(
+                // A live region: the count follows the fields while focus stays in them.
+                let (tone, summary) = match &sheets {
+                    Ok(count) => (
+                        craft_theme::variant::Tone::Neutral,
+                        crate::i18n::fill(
                             "{count} sheet(s) will be exported",
                             &[("count", &count.to_string())],
                         ),
                     ),
-                    Err(why) => hint(ui, why),
-                }
+                    Err(why) => (craft_theme::variant::Tone::Warn, why.clone()),
+                };
+                let _ = craft_ui::notices::Notice::new(tone, summary)
+                    .announce(craft_ui::contract::Politeness::Polite)
+                    .id_salt("tiled-sheet-summary")
+                    .show(ui);
                 if scope == TileScope::Page {
                     let past = stencilcraft_tiling::shapes_past_board(&self.engine.doc);
                     if past > 0 {
@@ -1223,10 +1228,17 @@ impl StencilApp {
                     self.status = format!("{}. {warning}", self.status);
                 }
                 // Not removed: the folder is the user's, and the files may not be ours.
-                if dir
-                    .join(format!("sheet_{:02}.svg", sheets.len() + 1))
-                    .exists()
-                {
+                let leftover = std::fs::read_dir(dir).is_ok_and(|entries| {
+                    entries.flatten().any(|entry| {
+                        entry
+                            .file_name()
+                            .to_str()
+                            .and_then(|name| name.strip_prefix("sheet_")?.strip_suffix(".svg"))
+                            .and_then(|number| number.parse::<usize>().ok())
+                            .is_some_and(|number| number > sheets.len())
+                    })
+                });
+                if leftover {
                     self.status = format!(
                         "{}. {}",
                         self.status,
@@ -1632,6 +1644,13 @@ mod tests {
         assert_eq!(app.tiled_export_count(), Ok(1));
         assert!(app.export_tiled_svg_to_dir(&dir));
         assert!(app.status.contains("earlier export"), "{}", app.status);
+        // A gap in the numbers does not hide a leftover.
+        std::fs::rename(dir.join("sheet_02.svg"), dir.join("sheet_07.svg")).unwrap();
+        assert!(app.export_tiled_svg_to_dir(&dir));
+        assert!(app.status.contains("earlier export"), "{}", app.status);
+        std::fs::remove_file(dir.join("sheet_07.svg")).unwrap();
+        assert!(app.export_tiled_svg_to_dir(&dir));
+        assert!(!app.status.contains("earlier export"), "{}", app.status);
 
         // Nothing on the page: no count, Export is off, and nothing is written.
         let mut empty = StencilApp::new(None);

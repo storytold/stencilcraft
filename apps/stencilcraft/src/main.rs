@@ -5908,6 +5908,11 @@ impl StencilApp {
         menus::build_web(self)
     }
 
+    fn leave_send(&mut self) {
+        self.send.queue_confirmation = None;
+        self.send_mode = false;
+    }
+
     pub fn handle_menu_action(&mut self, action: TopMenuAction) {
         #[cfg(target_arch = "wasm32")]
         if !web::action_available(action) {
@@ -6300,7 +6305,7 @@ impl StencilApp {
                     .collect();
                 self.set_selection(same);
             }
-            TopMenuAction::ShowDesign => self.send_mode = false,
+            TopMenuAction::ShowDesign => self.leave_send(),
             TopMenuAction::ShowSend => {
                 self.show_send();
             }
@@ -6940,8 +6945,8 @@ impl StencilApp {
         if send_mode && !self.send_mode {
             self.commit_pending_options_bar_kerf();
             self.show_send();
-        } else {
-            self.send_mode = send_mode;
+        } else if !send_mode && self.send_mode {
+            self.leave_send();
         }
         (
             self.panels.polygon_sides,
@@ -7169,7 +7174,7 @@ impl StencilApp {
                             .show(ui)
                             .clicked()
                         {
-                            self.send_mode = false;
+                            self.leave_send();
                         }
                     } else {
                         self.inspector(ui);
@@ -7708,7 +7713,6 @@ impl StencilApp {
             }
             let left = self.settle_queue();
             if !left.is_empty() {
-                self.status = left.join(" ");
                 self.send.summary.get_or_insert_default().extend(left);
             }
         }
@@ -10531,6 +10535,8 @@ impl eframe::App for StencilApp {
         }
         self.quit_question(ui);
         self.revert_question(ui);
+        // Keep the modal visible independently of the active dock tab.
+        self.confirm_queue_usb(ui);
         self.new_document_dialog(ui);
         self.spelling_dialog(ui);
         self.custom_dictionary_dialog(ui);

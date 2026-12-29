@@ -166,6 +166,9 @@ pub struct QueuedJob {
     pub repeat: u8,
     /// Left over from a send that stopped: its commands already name their cutters.
     pub addressed: bool,
+    /// Position of the first remaining job in the original design, even after repeated splits.
+    row_offset: usize,
+    copy_offset: usize,
 }
 
 /// A USB bus address can be reused by another cutter of the same model.
@@ -209,6 +212,8 @@ fn unsent(queue: Vec<QueuedJob>, mut sent: usize) -> Vec<QueuedJob> {
                 left.push(QueuedJob {
                     jobs: entry.jobs.iter().skip(row).cloned().collect(),
                     repeat: 1,
+                    row_offset: entry.row_offset + row,
+                    copy_offset: entry.copy_offset + copies,
                     ..entry.clone()
                 });
                 whole = whole.saturating_sub(1);
@@ -216,6 +221,7 @@ fn unsent(queue: Vec<QueuedJob>, mut sent: usize) -> Vec<QueuedJob> {
             if whole > 0 {
                 left.push(QueuedJob {
                     repeat: whole,
+                    copy_offset: entry.copy_offset + copies + usize::from(row > 0),
                     ..entry
                 });
             }
@@ -368,6 +374,8 @@ impl StencilApp {
             jobs,
             repeat: times.clamp(1, 99),
             addressed: false,
+            row_offset: 0,
+            copy_offset: 0,
         });
         self.status = format!("{} in the queue", self.send.queue.len());
     }
@@ -445,6 +453,8 @@ impl StencilApp {
                         jobs,
                         repeat: entry.repeat,
                         addressed: true,
+                        row_offset: entry.row_offset,
+                        copy_offset: entry.copy_offset,
                     });
                 }
             }
@@ -480,7 +490,7 @@ impl StencilApp {
     }
 
     /// Confirm only this attempt, with the exact destinations that will be used.
-    fn confirm_queue_usb(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn confirm_queue_usb(&mut self, ui: &mut egui::Ui) {
         use crate::i18n;
         use craft_ui::dialog::Dialog;
         use craft_ui::sections::{DialogRole, FooterButton};
@@ -529,7 +539,7 @@ impl StencilApp {
                 if before < total {
                     lines.push(crate::i18n::fill(
                         "Sending stopped at row {row} of copy {copy} of {name}. That row was removed from the queue. Check the cutter before adding it again.",
-                        &[("name", &entry.name), ("row", &(before % rows + 1).to_string()), ("copy", &(before / rows + 1).to_string())],
+                        &[("name", &entry.name), ("row", &(entry.row_offset + before % rows + 1).to_string()), ("copy", &(entry.copy_offset + before / rows + 1).to_string())],
                     ));
                     break;
                 }
@@ -553,13 +563,17 @@ impl StencilApp {
                 &[("count", &waiting.to_string())],
             ));
         }
+        self.status = if lines.is_empty() {
+            crate::i18n::t("No jobs left in the queue.")
+        } else {
+            lines.join(" ")
+        };
         lines
     }
 
     /// The Send tab's job queue: add the open design, see and remove queued ones, send all.
     pub fn send_queue_ui(&mut self, ui: &mut egui::Ui) {
         if self.send.queue_confirmation.is_some() {
-            self.confirm_queue_usb(ui);
             return;
         }
         Divider::horizontal().show(ui);
@@ -999,7 +1013,15 @@ mod tests {
             let mut h = egui_kittest::Harness::builder()
                 .with_size([720.0, 800.0])
                 .with_context_setup(|ctx| crate::framework::install_headless(ctx).expect("runtime"))
-                .build_ui_state(|ui, app: &mut StencilApp| app.send_queue_ui(ui), app);
+                .build_ui_state(
+                    |ui, app: &mut StencilApp| {
+                        if app.send.queue_confirmation.is_none() {
+                            app.send_queue_ui(ui);
+                        }
+                        app.confirm_queue_usb(ui);
+                    },
+                    app,
+                );
             settle(&mut h);
             click(&mut h, "Send Queue");
             assert!(has_label_containing(&h, "1-1"));
@@ -1022,6 +1044,60 @@ mod tests {
             }
             assert!(report.contains(&format!("still in the queue: {}", 8 - handed)));
         }
+    }
+
+    #[test]
+    fn retries_report_original_positions_and_clear_the_pending_count() {
+        let mut app = StencilApp::new(None);
+        app.engine.doc.meta.title = "Star".into();
+        app.queue_current(2);
+        let entry = &mut app.send.queue[0];
+        entry.jobs.push(entry.jobs[0].clone());
+        entry.jobs.push(entry.jobs[0].clone());
+
+        for (row, copy) in [(1, 1), (2, 1), (3, 1), (1, 2)] {
+            app.send.queue_sent = Some(app.queue_plan());
+            *app.send.handover.lock().unwrap() = crate::Handover {
+                jobs: 1,
+                cut_off: true,
+            };
+            let report = app.settle_queue().join(" ");
+            assert!(
+                report.contains(&format!("row {row} of copy {copy} of Star")),
+                "{report}"
+            );
+        }
+        assert!(app.status.contains("still in the queue: 2"));
+
+        app.send.queue_sent = Some(app.queue_plan());
+        *app.send.handover.lock().unwrap() = crate::Handover {
+            jobs: 2,
+            cut_off: false,
+        };
+        assert!(app.settle_queue().is_empty());
+        assert!(app.send.queue.is_empty());
+        assert_eq!(app.status, crate::i18n::t("No jobs left in the queue."));
+
+        app.status = "Cutter status".into();
+        assert!(app.settle_queue().is_empty());
+        assert_eq!(app.status, "Cutter status");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn show_design_dismisses_the_confirmation_and_keeps_the_queue() {
+        let mut app = StencilApp::new(None);
+        app.send_mode = true;
+        app.queue_current(2);
+        app.send.queue_confirmation = Some(app.queue_plan());
+        assert!(app.modal_open());
+
+        app.handle_menu_action(crate::TopMenuAction::ShowDesign);
+
+        assert!(!app.send_mode);
+        assert!(app.send.queue_confirmation.is_none());
+        assert!(!app.modal_open());
+        assert_eq!(app.queue_jobs().len(), 2);
     }
 
     #[test]

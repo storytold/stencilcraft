@@ -127,7 +127,9 @@ Completed items should be marked here only when behavior is usable end-to-end.
   colours in at physical size and report what they leave out. Text and bitmaps are not
   imported. Hosted validation pending.
 - 2026-12-29 — Interrupted queues (#351) ask before reusing saved USB addresses and
-  identify the interrupted row and copy. Receipt by a physical cutter is unverified.
+  retain the original row and copy numbers across retries. Leaving Send dismisses the
+  confirmation and keeps the queue. An empty queue clears the pending count.
+  Receipt by a physical cutter is unverified.
 - 2026-12-25 — Network plotters from the menu and the queue (#351): for GP-GL, HP-GL and
   DMPL models, Machine › Send Mode, Test Cut and Cut and the Send tab's Job queue use the
   typed network address. Unit test added; hosted validation pending; not tried on a plotter.

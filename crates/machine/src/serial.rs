@@ -36,6 +36,27 @@ pub struct SerialPortEntry {
     pub identity: String,
 }
 
+/// Windows opens COM3 and \\.\COM3 as the same port. Leave other paths alone.
+pub fn same_serial_port(a: &str, b: &str) -> bool {
+    a == b || (cfg!(windows) && same_windows_com_port(a, b))
+}
+
+fn same_windows_com_port(a: &str, b: &str) -> bool {
+    fn number(name: &str) -> Option<&str> {
+        let name = name
+            .strip_prefix(r"\\.\")
+            .or_else(|| name.strip_prefix(r"\\?\"))
+            .unwrap_or(name);
+        let (prefix, digits) = name.split_at_checked(3)?;
+        (prefix.eq_ignore_ascii_case("COM")
+            && !digits.is_empty()
+            && digits.bytes().all(|c| c.is_ascii_digit()))
+        .then_some(digits)
+    }
+
+    number(a).is_some_and(|n| number(b) == Some(n))
+}
+
 /// Refuse when `port` no longer holds the device `expected` names.
 pub fn check_serial_identity(
     port: &str,
@@ -44,7 +65,7 @@ pub fn check_serial_identity(
 ) -> Result<(), MachineError> {
     if ports
         .iter()
-        .any(|p| p.port == port && p.identity == expected)
+        .any(|p| same_serial_port(&p.port, port) && p.identity == expected)
     {
         return Ok(());
     }
@@ -398,6 +419,25 @@ mod tests {
     use super::{SerialPortEntry, check_serial_identity};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
+
+    #[test]
+    fn windows_com_aliases_preserve_the_device_check() {
+        let ports = [SerialPortEntry {
+            port: "COM13".into(),
+            identity: "original".into(),
+            product: None,
+        }];
+        for alias in [r"\\.\COM13", "com13", r"\\?\Com13"] {
+            assert!(super::same_windows_com_port("COM13", alias));
+            assert_eq!(
+                check_serial_identity(alias, "original", &ports).is_ok(),
+                cfg!(windows)
+            );
+            assert!(check_serial_identity(alias, "replacement", &ports).is_err());
+        }
+        assert!(!super::same_serial_port("COM13", "COM3"));
+        assert!(!super::same_serial_port("/dev/ttyUSB0", "/dev/ttyusb0"));
+    }
 
     /// A cutter that takes a few bytes at a time and times out every other write.
     #[derive(Default)]

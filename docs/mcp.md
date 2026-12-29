@@ -617,10 +617,14 @@ history. USB requires the engine `usb` feature (enabled by the desktop).
 them, give `hardware.cut` the `location` `serial:PORT` (for example `serial:COM3`) and,
 optionally, `serial` ({`baud`, default 9600; `flow`: `none` (default), `hardware` or
 `software`; `identity` from the list, so the send is refused when another device has taken the
-port name) matching the cutter's settings. `send: true` opens the port and writes the job,
+port name) matching the cutter's settings. The identity check reads the port list before opening
+the port. A device swap between those steps can go undetected.
+
+Standalone MCP can validate a serial cut. To send it, use the authenticated desktop control
+connection. There, `send: true` opens the port and writes the job,
 waiting while the cutter holds it off and giving up after two minutes with no data taken;
-`force` and `speed` are reported in `not_sent` as above. Both need the engine `serial`
-feature (on in the desktop; `--features serial` in the CLI). Not yet tried on a cutter.
+`force` and `speed` are reported in `not_sent` as above. Listing ports and sending require the engine `serial`
+feature, enabled in the desktop app. Not yet tried on a cutter.
 
 A network `location` needs no discovery and no build feature: `send: true` connects to that
 host and port and writes the job, giving up after five seconds without an answer. It is for

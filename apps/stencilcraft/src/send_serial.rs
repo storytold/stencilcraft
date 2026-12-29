@@ -10,7 +10,7 @@ use craft_ui::text::TextField;
 use eframe::egui;
 use stencilcraft_engine::HardwareCommand;
 use stencilcraft_engine::hardware::SerialSettings;
-use stencilcraft_machine::{Capabilities, SerialFlow};
+use stencilcraft_machine::{Capabilities, SerialFlow, same_serial_port};
 
 use crate::{StencilApp, i18n};
 
@@ -25,11 +25,18 @@ pub fn serial_capable(caps: &Capabilities) -> bool {
 }
 
 impl StencilApp {
+    fn serial_identity(&self, port: &str) -> Option<&String> {
+        self.send
+            .serial_devices
+            .iter()
+            .find_map(|(name, identity)| same_serial_port(name, port).then_some(identity))
+    }
+
     /// The serial cut (or validation, when `send` is false) of the whole design.
     pub fn serial_cut_command(&self, send: bool) -> HardwareCommand {
         let port = self.send.serial_port.trim();
         let location = format!("serial:{port}");
-        let identity = self.send.serial_devices.get(port).cloned();
+        let identity = self.serial_identity(port).cloned();
         let mut command = self.plotter_cut_command(send, location);
         if let HardwareCommand::Cut { serial, .. } = &mut command {
             *serial = Some(SerialSettings {
@@ -45,13 +52,13 @@ impl StencilApp {
     /// send and every later one is checked against the same device.
     fn bind_serial_port(&mut self) {
         let port = self.send.serial_port.trim();
-        if self.send.serial_devices.contains_key(port) {
+        if self.serial_identity(port).is_some() {
             return;
         }
         // A list that cannot be read leaves the port unchecked; opening it reports what is wrong.
         let found = stencilcraft_machine::list_serial_ports()
             .ok()
-            .and_then(|ports| ports.into_iter().find(|p| p.port == port));
+            .and_then(|ports| ports.into_iter().find(|p| same_serial_port(&p.port, port)));
         if let Some(found) = found {
             self.send.serial_devices.insert(found.port, found.identity);
         }
@@ -138,6 +145,32 @@ impl StencilApp {
                 let jobs = self.jobs_for_command(self.serial_cut_command(send));
                 self.start_hardware_jobs(jobs, crate::framework::root_wake(ui.ctx()));
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_typed_serial_port_keeps_the_listed_identity() {
+        let mut app = StencilApp::new(None);
+        app.send.model = "generic-hpgl";
+        app.send
+            .serial_devices
+            .insert("COM13".into(), "original".into());
+        for port in ["COM13", r"\\.\com13", "COM14"] {
+            app.send.serial_port = port.into();
+            let HardwareCommand::Cut {
+                serial: Some(settings),
+                ..
+            } = app.serial_cut_command(true)
+            else {
+                panic!("expected a serial cut");
+            };
+            let known = port == "COM13" || (cfg!(windows) && port == r"\\.\com13");
+            assert_eq!(settings.identity.as_deref(), known.then_some("original"));
         }
     }
 }

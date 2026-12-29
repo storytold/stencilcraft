@@ -102,6 +102,9 @@ Completed items should be marked here only when behavior is usable end-to-end.
 
 ## Progress log
 
+- 2026-12-29 — Serial cuts (#390) keep the selected device across Windows COM aliases.
+  Standalone MCP can validate a serial cut. Sending over MCP requires desktop control.
+  Native serial hardware and Windows testing pending.
 - 2026-12-25 — The desktop app sends to the generic HP-GL and DMPL cutters on a serial (COM)
   port, with a choice of port, baud rate and flow control (#390). `hardware.serial_ports`
   lists the ports and `hardware.cut` takes `serial:PORT`. Measured by a unit test of the

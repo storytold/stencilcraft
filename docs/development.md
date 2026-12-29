@@ -54,7 +54,10 @@ Use `craft_ui::runtime::cursor` for tool and drag cursors, `runtime::frame`
 for in-frame repaints and `ClipboardHandle` for clipboard writes. Give workers
 a `craft_host::Wake` from `framework::root_wake` before leaving the UI thread.
 The workspace Clippy check enforces the method list in `clippy.toml`, including
-stock controls, row layouts and direct runtime calls.
+stock controls, row layouts and direct runtime calls. Use `Row` and `Stack` with
+`Gap`, `Pad` and `LeastWidth` roles for spacing and sizing so dialogs follow the
+selected theme and density. Check the pinned craft-libs revision for an existing
+component before adding a local one.
 
 Use `ContentPainterCx::with_draw` for lines, handles, text and textures. The
 renderer can pass batches of document paths and meshes through `data_shapes`
@@ -113,7 +116,8 @@ lavapipe ICD that exists on your machine (`/usr/share/vulkan/icd.d/lvp_icd.json`
 `/usr/share/vulkan/icd.d/lvp_icd.x86_64.json` or `/etc/vulkan/icd.d/lvp_icd.json`), `DISPLAY` unset,
 `STENCILCRAFT_CONFIG_DIR` and `XDG_CONFIG_HOME`/`XDG_DATA_HOME`/`XDG_STATE_HOME`/`XDG_CACHE_HOME`
 under that private directory (`STENCILCRAFT_CONFIG_DIR` wins over `XDG_CONFIG_HOME`, so both must
-point there), and `--control PORT`. Send it `{"method":"ui.state"}`,
+point there), and `--control PORT` with `STENCILCRAFT_CONTROL_TOKEN` set to 64 hex digits. Send first
+`{"id":0,"method":"auth","params":{"token":"<token>"}}`, then `{"method":"ui.state"}`,
 `{"method":"ui.input","params":{"events":[...]}}`, `{"method":"ui.find","params":{"name":"…"}}` and
 `{"method":"app.screenshot","params":{"path":"/tmp/shot.png"}}` lines.
 Do not `pkill -f` a pattern that appears in your own command line: it kills your shell; use `pkill -x`.
@@ -175,6 +179,17 @@ into `x, y`). `flow` may also be `{"kind": "on-path", "path": <a path, as a shap
 
 ## Exports
 
+Desktop, CLI and MCP file exports use `craft-atomic` to stage each file in its
+destination folder and rename it into place. Choose a folder where the process can
+create and replace files. Write access to the old file alone is insufficient.
+Other hard links to the old file keep its previous contents. Each tile or print
+sheet is saved independently, so earlier sheets can remain if a later one fails.
+
+Unconfined Unix exports can still write directly to an existing pipe or character
+device. Confined sessions require regular files. Windows reserved device names
+such as `CON` and `NUL` are refused by the checked writer. Use a regular output
+filename instead.
+
 - **SVG**: one `<g>` per layer, `data-kind` records cut/engrave, viewBox in millimetres.
 - **DXF**: ASCII R2000 subset, `LWPOLYLINE` entities in modelspace, `$INSUNITS` = mm.
 - **G-code**: `G21`/`G90` modality, one subpath at a time (`G0` travel, `G1` cut with a
@@ -230,3 +245,5 @@ permissions](https://docs.flatpak.org/en/latest/sandbox-permissions.html).
 ### Windows startup diagnostics
 
 A Windows desktop launch that cannot prepare its profile shows a recovery dialog. For unattended launches, set `STENCILCRAFT_NO_STARTUP_DIALOG=1` to keep errors on stderr and exit without a dialog. Help, version, and `--control` requests do not show it.
+
+On Windows the window starts on DirectX 12 alone when a graphics card supports it, so no Vulkan driver is loaded. Without such a card it uses OpenGL, or Windows' software renderer on a machine that has only that (32-bit builds always use OpenGL). `WGPU_BACKEND` (for example `vulkan` or `gl`) overrides the choice. The choice comes from `craft-gpu` in craft-libs.

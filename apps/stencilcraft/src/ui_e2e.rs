@@ -1866,6 +1866,55 @@ fn cmd_z_and_cmd_shift_z_on_macos_native_menu_step_once_and_work_from_fields() {
 }
 
 #[test]
+fn wheel_away_from_the_options_bar_leaves_a_focused_width_field_alone() {
+    use craft_keymap::{Key, Mods};
+    let wheel = || egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0.0, -1.0),
+        modifiers: egui::Modifiers::NONE,
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+    };
+    let mut h = boot_app();
+    h.state_mut().run_command(Command::ShapeAddRect {
+        x: 10.0,
+        y: 10.0,
+        width: 40.0,
+        height: 30.0,
+    });
+    h.state_mut().select_latest_shape();
+    h.run_steps(6);
+    let field_pos = options_width_field_center(&h);
+
+    // Over the canvas, then over the docked panels, without clicking there.
+    for away in [egui::pos2(600.0, 500.0), egui::pos2(1250.0, 600.0)] {
+        click_at(&mut h, field_pos);
+        press_chord(&mut h, Mods::CMD, Key::A);
+        h.event(egui::Event::Text("80".to_string()));
+        h.run_steps(2);
+        press_chord(&mut h, Mods::NONE, Key::Enter);
+        assert!((selected_width(h.state()) - 80.0).abs() < 1e-3);
+
+        h.event(egui::Event::PointerMoved(away));
+        h.run_steps(3);
+        h.event(wheel());
+        h.run_steps(10);
+        let width = selected_width(h.state());
+        assert!(
+            (width - 80.0).abs() < 1e-3,
+            "wheel at {away:?} edited the width: {width}"
+        );
+    }
+
+    // Over the bar itself, the focused field still steps by the wheel.
+    h.event(egui::Event::PointerMoved(field_pos));
+    h.run_steps(3);
+    h.event(wheel());
+    h.run_steps(10);
+    assert!((selected_width(h.state()) - 80.0).abs() > 1e-3);
+}
+
+#[test]
 fn cmd_z_and_cmd_shift_z_keep_local_field_undo_and_modal_isolation() {
     use craft_keymap::{Key, Mods};
     let mut h = boot_app();
@@ -2057,4 +2106,57 @@ fn locked_operation_reports_locked_state_in_row_source() {
         source.toggled(0, &crate::rows::LOCK_COLUMN),
         "locked operation must report toggled=true so the UI toggle can unlock it"
     );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn update_check_keeps_undo_in_the_editor_until_dismissed() {
+    use craft_keymap::{Key, Mods};
+    use craft_update::{pins::Pins, updater::Updater};
+    let mut h = boot_app();
+    h.state_mut().run_command(Command::ShapeAddRect {
+        x: 10.0,
+        y: 10.0,
+        width: 40.0,
+        height: 30.0,
+    });
+    h.run_steps(5);
+    let pins =
+        std::env::temp_dir().join(format!("stencil-update-undo-{}.json", std::process::id()));
+    Pins::default().save(&pins).expect("isolated fixture");
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let rx = std::sync::Mutex::new(rx);
+    let update = &mut h.state_mut().update_check;
+    update.updater_for_tests = Some(
+        Updater::new(&crate::updates::APP, "0.1.1")
+            .with_pins_path(&pins)
+            .with_source(std::sync::Arc::new(move || {
+                let _ = rx
+                    .lock()
+                    .expect("test channel")
+                    .recv_timeout(std::time::Duration::from_secs(30));
+                Ok(None)
+            })),
+    );
+    update.open(crate::build_flavor::BuildFlavor::Stable, "0.1.1");
+    h.run_steps(5);
+    assert!(h.state().modal_open());
+    assert!(h.query_by_label("Check Again").is_none());
+    press_chord(&mut h, Mods::CMD, Key::Z);
+    assert_eq!(h.state().engine.doc.shape_count(), 1);
+    tx.send(()).expect("complete simulated request");
+    for _ in 0..50 {
+        h.run_steps(2);
+        if h.query_by_label("Check Again").is_some() {
+            break;
+        }
+    }
+    h.get_by_label("Check Again");
+    press_chord(&mut h, Mods::CMD, Key::Z);
+    assert_eq!(h.state().engine.doc.shape_count(), 1);
+    press_chord(&mut h, Mods::NONE, Key::Escape);
+    assert!(!h.state().modal_open());
+    press_chord(&mut h, Mods::CMD, Key::Z);
+    assert_eq!(h.state().engine.doc.shape_count(), 0);
+    let _ = std::fs::remove_file(pins);
 }

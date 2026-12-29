@@ -18,6 +18,19 @@ pub fn caps(id: &str) -> Option<&'static Capabilities> {
     DeviceRegistry::builtin().by_id(id)
 }
 
+/// Why the selected machine cannot use an operation's focus offset, or `None` when it can.
+///
+/// Focus moves the head in Z, and no catalog profile declares a Z axis: an undocumented
+/// capability is refused, never guessed. When `Capabilities` gains that axis, this is the one
+/// place to read it.
+pub fn focus_unsupported(id: &str) -> Option<String> {
+    Some(if caps(id).is_some() {
+        i18n::t("The current machine does not support this setting.")
+    } else {
+        i18n::t("No machine is selected, so this setting has no effect.")
+    })
+}
+
 pub fn entries() -> Vec<Entry<&'static str>> {
     std::iter::once(Entry::new(DESIGN_ONLY, i18n::t("Design only")))
         .chain(
@@ -197,6 +210,7 @@ pub fn prep_controls(
 pub fn command_supported(command: &stencilcraft_engine::HardwareCommand) -> bool {
     let stencilcraft_engine::HardwareCommand::Cut {
         model,
+        location,
         bluetooth,
         send: true,
         ..
@@ -204,6 +218,10 @@ pub fn command_supported(command: &stencilcraft_engine::HardwareCommand) -> bool
     else {
         return true;
     };
+    // The engine reports a badly written address itself.
+    if location.trim().starts_with("tcp:") {
+        return caps(model).is_some_and(crate::send_network::network_capable);
+    }
     let mode = bluetooth.as_ref().map_or(MakeConnection::Usb, |bt| {
         if bt.ble {
             MakeConnection::BluetoothLe
@@ -278,7 +296,7 @@ impl StencilApp {
                 });
             match export_res {
                 Ok(bytes) => {
-                    if let Err(e) = std::fs::write(&path, bytes) {
+                    if let Err(e) = stencilcraft_import::write_export(&path, bytes) {
                         self.status = format!("export failed: {e}");
                     } else {
                         self.status = format!("exported {label} to {}", path.display());
@@ -367,6 +385,8 @@ impl StencilApp {
             "Design only. Choose a machine for its preparation settings."
         } else if gcode {
             "File export only in Make. Export G-code for your machine controller."
+        } else if profile.is_some_and(crate::send_network::network_capable) {
+            "No USB or Bluetooth connection here. Export SVG or DXF, or send over the network below."
         } else {
             "File export only in Make. Export SVG or DXF for your machine software."
         };
@@ -418,6 +438,26 @@ impl StencilApp {
                     .clicked()
                 {
                     self.export_make_vector(ext);
+                }
+            }
+            // A machine with an encoder but no direct connection here is the one that
+            // most needs the stream as a file.
+            #[cfg(not(target_arch = "wasm32"))]
+            if profile.is_some_and(Capabilities::encodable) {
+                self.send_mode_ui(ui);
+                let plot_paths = self.plot_data_count();
+                let _ = Text::new(i18n::fill(
+                    "Plot data includes {count} path(s) on visible layers.",
+                    &[("count", &plot_paths.to_string())],
+                ))
+                .show(ui);
+                if Button::new(i18n::t("Save plot data…"))
+                    .enabled(plot_paths > 0)
+                    .id_salt(("make-export", "plot-data"))
+                    .show(ui)
+                    .clicked()
+                {
+                    self.save_plot_data();
                 }
             }
         }
@@ -636,6 +676,71 @@ mod tests {
         assert!(!h.state().cutter_chosen());
         assert!(h.state().send.devices.is_empty());
         assert!(!h.state().send.manual_classic);
+    }
+
+    #[test]
+    fn a_machine_with_an_encoder_but_no_connection_saves_plot_data_from_make() {
+        let dir =
+            std::env::temp_dir().join(format!("stencilcraft-make-plot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("job.plt");
+        let mut app = StencilApp::new(None);
+        app.select_machine("generic-hpgl");
+        app.mat = Mat::None;
+        app.run_command(Command::ShapeAddRect {
+            x: 10.0,
+            y: 10.0,
+            width: 30.0,
+            height: 20.0,
+        });
+        app.picker = crate::pickers::Picker::scripted([crate::pickers::Pick::Path(path.clone())]);
+        let mut h = Harness::builder()
+            .with_size([720.0, 1400.0])
+            .with_context_setup(|ctx| crate::framework::install_headless(ctx).unwrap())
+            .build_ui_state(|ui, app: &mut StencilApp| app.send_tab(ui), app);
+        h.run();
+        h.get_by_label("Save plot data…").click();
+        h.run();
+        let written = std::fs::read(&path);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(written.is_ok_and(|bytes| !bytes.is_empty()));
+    }
+
+    #[test]
+    fn offline_plot_data_button_follows_visible_layers_not_operation_visibility() {
+        let dir = std::env::temp_dir().join(format!(
+            "stencilcraft-make-plot-hidden-op-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("job.plt");
+        let mut app = StencilApp::new(None);
+        app.select_machine("generic-hpgl");
+        app.mat = Mat::None;
+        app.run_command(Command::ShapeAddRect {
+            x: 10.0,
+            y: 10.0,
+            width: 30.0,
+            height: 20.0,
+        });
+        for op in &mut app.engine.doc.operations {
+            op.visible = false;
+        }
+        assert_eq!(make_export_counts(&app.engine.doc).0, 0);
+        assert_eq!(app.plot_data_count(), 1);
+        app.picker = crate::pickers::Picker::scripted([crate::pickers::Pick::Path(path.clone())]);
+        let mut h = Harness::builder()
+            .with_size([720.0, 1400.0])
+            .with_context_setup(|ctx| crate::framework::install_headless(ctx).unwrap())
+            .build_ui_state(|ui, app: &mut StencilApp| app.send_tab(ui), app);
+        h.run();
+        h.get_by_label("Save plot data…").click();
+        h.run();
+        let written = std::fs::read(&path);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(written.is_ok_and(|bytes| !bytes.is_empty()));
     }
 
     #[test]

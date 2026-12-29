@@ -25,6 +25,8 @@ pub enum HardwareCommand {
     #[serde(rename = "hardware.cut")]
     Cut {
         model: String,
+        /// A `location` from discovery, or `tcp://HOST:PORT` (also `tcp:HOST:PORT`) for a
+        /// plotter on the network.
         location: String,
         mat: machine::Mat,
         force: u32,
@@ -148,6 +150,74 @@ fn execute(
     let HardwareCommand::Cut {
         model,
         location,
+        bluetooth,
+        send,
+        packet_bytes,
+        ..
+    } = command
+    else {
+        return devices();
+    };
+    let (caps, job, program) = cut_program(doc, command)?;
+    // The address and the model are checked in a dry run too; only a send connects.
+    let network = machine::network_address(location)?;
+    if network.is_some() && bluetooth.is_some() {
+        return Err(machine::MachineError::Config(
+            "Give a network address or a Bluetooth target, not both".into(),
+        ));
+    }
+    if network.is_some() && !machine::network_capable(caps) {
+        return Err(machine::MachineError::Config(
+            "Network sends are for GP-GL, HP-GL and DMPL plotters".into(),
+        ));
+    }
+    if !send {
+        let mut reply =
+            serde_json::json!({"model":model,"bytes":program.to_stream().len(),"sent":false});
+        note_not_sent(caps, &mut reply);
+        return Ok(reply);
+    }
+    if let Some(address) = network {
+        send_network(caps, address, &job, cancel)
+    } else if let Some(target) = bluetooth {
+        send_bluetooth(caps, target, &job, cancel)
+    } else {
+        send_usb(
+            caps,
+            location,
+            &job,
+            packet_bytes.unwrap_or(machine::AUTO_PACKET_BYTES),
+            cancel,
+        )
+    }
+}
+
+/// The byte stream the cutter would receive for a `hardware.cut` command, built with the
+/// same checks and limits as sending it. Touches no hardware: the caller writes it to a
+/// file for a plotter that cuts from storage.
+pub fn plot_data(
+    doc: &stencilcraft_doc::Document,
+    command: &HardwareCommand,
+) -> Result<Vec<u8>, EngineError> {
+    cut_program(doc, command)
+        .map(|(_, _, program)| program.to_stream())
+        .map_err(|e| EngineError::Invalid(e.to_string()))
+}
+
+/// Validate a cut command against the model's limits and encode its program.
+fn cut_program(
+    doc: &stencilcraft_doc::Document,
+    command: &HardwareCommand,
+) -> Result<
+    (
+        &'static machine::Capabilities,
+        machine::CutJob,
+        machine::CutProgram,
+    ),
+    machine::MachineError,
+> {
+    let HardwareCommand::Cut {
+        model,
         mat,
         force,
         speed,
@@ -157,18 +227,18 @@ fn execute(
         holder,
         passes,
         mirror,
-        bluetooth,
-        send,
         order,
         interior_first,
         overcut_mm,
         weld,
         track_enhancing,
-        packet_bytes,
         clip_inset_mm,
+        ..
     } = command
     else {
-        return devices();
+        return Err(machine::MachineError::Config(
+            "Only a cut command has plot data".into(),
+        ));
     };
     let order = match order.as_deref() {
         None => machine::CutOrder::default(),
@@ -263,9 +333,11 @@ fn execute(
             },
             tool,
             paths,
+            // A machine with no documented range takes force or speed from its own
+            // panel: the command's value is not sent (the encoder would refuse it).
             settings: machine::OpSettings {
-                force: Some(*force),
-                speed: Some(*speed),
+                force: caps.force.is_some().then_some(*force),
+                speed: caps.speed.is_some().then_some(*speed),
                 depth: *depth,
                 passes: *passes,
                 ..Default::default()
@@ -280,21 +352,59 @@ fn execute(
         ..Default::default()
     };
     let program = machine::dry_run(caps, &job)?;
-    if !send {
-        return Ok(
-            serde_json::json!({"model":model,"bytes":program.to_stream().len(),"sent":false}),
-        );
-    }
-    if let Some(target) = bluetooth {
-        send_bluetooth(caps, target, &job, cancel)
-    } else {
-        send_usb(
-            caps,
-            location,
-            &job,
-            packet_bytes.unwrap_or(machine::AUTO_PACKET_BYTES),
-            cancel,
-        )
+    Ok((caps, job, program))
+}
+
+/// Send `job` to the plotter at `address` (`HOST:PORT`). The driver gives up after five
+/// seconds without an answer, both while connecting and on each write.
+fn send_network(
+    caps: &machine::Capabilities,
+    address: &str,
+    job: &machine::CutJob,
+    cancel: &AtomicBool,
+) -> Result<serde_json::Value, machine::MachineError> {
+    let transport = machine::TransportSpec::Tcp(address.to_string())
+        .open()
+        .map_err(|e| {
+            // The inner text, so the message does not say "transport" twice.
+            let reason = match e {
+                machine::MachineError::Transport(reason) => reason,
+                other => other.to_string(),
+            };
+            machine::MachineError::Transport(format!(
+                "No connection to the plotter at {address}. Check the address, and that the \
+                 plotter is on and on the same network. ({reason})"
+            ))
+        })?;
+    let mut driver = machine::MachineDriver::new(caps.clone(), transport);
+    check_cancellation(cancel)?;
+    let report = driver
+        .send(job, &mut machine::NoHooks)
+        .map_err(|e| match e {
+            machine::MachineError::Transport(reason) => machine::MachineError::Transport(format!(
+                "{reason}. Part of the job may already be in the plotter: check it before \
+                 sending again."
+            )),
+            other => other,
+        })?;
+    let mut reply = serde_json::json!({"sent":true,"bytes":report.bytes,"firmware":report.version});
+    note_not_sent(caps, &mut reply);
+    Ok(reply)
+}
+
+/// Add `not_sent` to `reply` when the machine takes force or speed from its own panel, so
+/// the command's value was left out. Every machine with a USB or Bluetooth connection has
+/// both ranges.
+fn note_not_sent(caps: &machine::Capabilities, reply: &mut serde_json::Value) {
+    let panel: Vec<&str> = [("force", &caps.force), ("speed", &caps.speed)]
+        .into_iter()
+        .filter(|(_, range)| range.is_none())
+        .map(|(name, _)| name)
+        .collect();
+    if !panel.is_empty()
+        && let Some(fields) = reply.as_object_mut()
+    {
+        fields.insert("not_sent".into(), panel.into());
     }
 }
 
@@ -1089,6 +1199,65 @@ mod tests {
             r#"{"command":"hardware.cut","params":{"model":"cameo-4-pro","location":"1-2","mat":"none","force":10,"speed":5}}"#,
         )?;
         assert!(matches!(command, HardwareCommand::Cut { send: false, .. }));
+        Ok(())
+    }
+
+    #[test]
+    fn network_and_bluetooth_conflict_even_during_validation()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut engine = crate::Engine::new(stencilcraft_doc::Document::default());
+        engine.run(crate::Command::ShapeAddRect {
+            x: 10.,
+            y: 10.,
+            width: 10.,
+            height: 10.,
+        })?;
+        for send in [false, true] {
+            let command: HardwareCommand = serde_json::from_value(serde_json::json!({
+                "command":"hardware.cut",
+                "params":{"model":"generic-hpgl", "location":"tcp://127.0.0.1:9100",
+                    "mat":"none", "force":10, "speed":5, "send":send,
+                    "bluetooth":{"address":"00:11:22:33:44:55"}}
+            }))?;
+            let result = execute(&engine.doc, &command, &AtomicBool::new(false));
+            assert!(
+                matches!(result, Err(machine::MachineError::Config(reason)) if reason.contains("Bluetooth"))
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_network_location_sends_the_job_to_that_address() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use std::io::Read as _;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let mut engine = crate::Engine::new(stencilcraft_doc::Document::default());
+        engine.run(crate::Command::ShapeAddRect {
+            x: 10.0,
+            y: 10.0,
+            width: 10.0,
+            height: 10.0,
+        })?;
+        // A panel-only plotter: the force and speed in the command must not stop the send.
+        let command: HardwareCommand = serde_json::from_value(serde_json::json!({
+            "command": "hardware.cut",
+            "params": {
+                "model": "generic-hpgl",
+                "location": format!("tcp://{}", listener.local_addr()?),
+                "mat": "none",
+                "force": 10,
+                "speed": 5,
+                "send": true
+            }
+        }))?;
+        let sent = execute(&engine.doc, &command, &AtomicBool::new(false))?;
+        // The connection closed with the driver, so this reads the whole job.
+        let mut received = Vec::new();
+        listener.accept()?.0.read_to_end(&mut received)?;
+        assert!(!received.is_empty());
+        assert_eq!(sent["bytes"].as_u64(), Some(received.len() as u64));
+        assert_eq!(sent["not_sent"], serde_json::json!(["force", "speed"]));
         Ok(())
     }
 }

@@ -43,7 +43,8 @@ Send and Close Tab. Saving to the vendor library and cloud is replaced by local 
 | Open Recent › | — | SS | have | app (persisted Recent list) |
 | Open Recovered… | — | SS | missing | app: autosave store (new) |
 | Merge… (import into current document) | Ctrl+Shift+O | SS | have (as Import SVG/Image) | `shape.add-paths` |
-| Import › SVG, Image (trace), DXF, PDF, AI/EPS, embroidery | — | SS/DS/AI | partial: SVG and image have; others missing | `shape.add-paths` after a format reader |
+| Mail Merge… (fill the document from a CSV file) | — | — | have (no preview dialog) | `text.mail-merge` |
+| Import › SVG, Image (trace), DXF, CDR/CMX, PLT / HP-GL, PDF, AI/EPS, embroidery | — | SS/DS/AI | partial: SVG, image, CDR/CMX and PLT / HP-GL have; others missing | `shape.add-paths` after a format reader |
 | Place Image (printable raster) | Ctrl+Shift+Alt+P (*ours*; AI's Ctrl+Shift+P is Show Print Border here) | AI (Place) | missing | *proposed `image.place`* |
 | Save | Ctrl+S | SS | have | app: `stencilcraft-doc` write |
 | Save As… | Ctrl+Shift+S | SS | have | app |
@@ -316,4 +317,5 @@ Make screen. Users look here for connecting, materials, test cuts and the cut it
 | Documentation | F1 | SS (User's Manual) | have (no shortcut yet) | app |
 | Keyboard Shortcuts | — | ours | have | app |
 | Tutorials / first-run guide | — | SS | missing | app |
+| Check for Updates… | — | ours | have (native only, opens a check dialog. For a newer release, Download opens the release page. No installation.) | app: `craft-update` check and result dialog |
 | About StencilCraft | — | ours | have | app |

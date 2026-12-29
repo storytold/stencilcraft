@@ -47,6 +47,7 @@ pub struct Tiling {
     pub overlap: f64,
     pub prefix: String,
     pub marks: bool,
+    pub scope: stencilcraft_tiling::TileScope,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -148,7 +149,7 @@ pub fn run_pipeline(
                     .map(|line| sanitize_line(&line)),
             );
         }
-        std::fs::write(&rendered.final_name, &rendered.bytes)
+        stencilcraft_import::write_export(&rendered.final_name, &rendered.bytes)
             .map_err(|e| PipelineError::User(format!("{}: {e}", rendered.final_name)))?;
         return Ok(PipelineOutput {
             lines,
@@ -161,6 +162,7 @@ pub fn run_pipeline(
         sheet_h: tiling.sheet_h,
         overlap_mm: tiling.overlap,
         marks: tiling.marks,
+        scope: tiling.scope,
     };
     let pieces = stencilcraft_tiling::tile_document_with(working, &options)
         .map_err(|e| PipelineError::User(e.to_string()))?;
@@ -169,7 +171,7 @@ pub fn run_pipeline(
         let tile_name = format!("{}-{i:02}.svg", tiling.prefix);
         let text = stencilcraft_import::write_document(piece, "svg", 300.0)
             .map_err(|e| PipelineError::User(e.to_string()))?;
-        std::fs::write(&tile_name, text)
+        stencilcraft_import::write_export(&tile_name, text)
             .map_err(|e| PipelineError::User(format!("{tile_name}: {e}")))?;
         reports.push(format!(
             "tile {i}: {tile_name} ({} × {} mm, {} shapes)",
@@ -187,9 +189,13 @@ pub fn run_pipeline(
     ));
     Ok(PipelineOutput {
         lines: reports,
-        warnings: stencilcraft_tiling::past_board_warning(working)
-            .into_iter()
-            .collect(),
+        warnings: if tiling.scope == stencilcraft_tiling::TileScope::Page {
+            stencilcraft_tiling::past_board_warning(working)
+                .into_iter()
+                .collect()
+        } else {
+            Vec::new()
+        },
     })
 }
 
@@ -328,6 +334,7 @@ mod tests {
             overlap: 10.0,
             prefix: dir.join("t").to_string_lossy().into_owned(),
             marks: false,
+            scope: stencilcraft_tiling::TileScope::Page,
         };
         let reports = run_pipeline(
             &tk::big_diagonal(),
@@ -463,6 +470,7 @@ mod tests {
             overlap: 0.0,
             prefix: "/tmp/sc-preview-tile".to_string(),
             marks: false,
+            scope: stencilcraft_tiling::TileScope::Page,
         };
         let err = run_pipeline(
             &doc,

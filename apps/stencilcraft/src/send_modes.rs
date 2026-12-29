@@ -536,15 +536,17 @@ impl StencilApp {
                 before -= total;
             }
         }
-        // With nothing sent the queue stays as it was, still to be copied to the cutters.
-        if handover.jobs > 0 {
-            self.send.queue = unsent(plan, handover.jobs);
-            // A retry also keeps its original target after a single-cutter send.
-            for entry in &mut self.send.queue {
-                entry.addressed = true;
-            }
+        // A USB address can change hands even if opening the first cutter failed.
+        self.send.queue = unsent(plan, handover.jobs);
+        for entry in &mut self.send.queue {
+            entry.addressed = true;
         }
-        let waiting = queued_jobs(&self.send.queue).len();
+        let waiting: usize = self
+            .send
+            .queue
+            .iter()
+            .map(|entry| entry.jobs.len() * usize::from(entry.repeat))
+            .sum();
         if waiting > 0 {
             lines.push(crate::i18n::fill(
                 "Unsent rows and copies still in the queue: {count}",
@@ -970,49 +972,56 @@ mod tests {
     fn retrying_an_interrupted_queue_requires_confirming_the_saved_usb_addresses() {
         use crate::ui_e2e::{click, has_label_containing, settle};
 
-        let mut app = StencilApp::new(None);
-        app.send.model = "cameo-4";
-        app.send.device = "1-1".into();
-        app.send.devices = vec![
-            ("1-1".into(), "cameo-4".into(), "Cameo 4".into()),
-            // Unknown model keeps even the confirmed plan away from the hardware worker.
-            ("1-2".into(), "unsupported".into(), "Test cutter".into()),
-        ];
-        app.send.all_cutters = true;
-        app.engine.doc.meta.title = "Star".into();
-        app.queue_current(2);
-        let entry = &mut app.send.queue[0];
-        entry.jobs.push(entry.jobs[0].clone());
-        app.send.queue_sent = Some(app.queue_plan());
-        *app.send.handover.lock().unwrap() = crate::Handover {
-            jobs: 1,
-            cut_off: true,
-        };
-        let report = app.settle_queue().join(" ");
-        assert_eq!(app.queue_jobs().len(), 7);
+        for handed in [1, 0] {
+            let mut app = StencilApp::new(None);
+            app.send.model = "cameo-4";
+            app.send.device = "1-1".into();
+            app.send.devices = vec![
+                ("1-1".into(), "cameo-4".into(), "Cameo 4".into()),
+                // Unknown model keeps even the confirmed plan away from the hardware worker.
+                ("1-2".into(), "unsupported".into(), "Test cutter".into()),
+            ];
+            app.send.all_cutters = true;
+            app.engine.doc.meta.title = "Star".into();
+            app.queue_current(2);
+            let entry = &mut app.send.queue[0];
+            entry.jobs.push(entry.jobs[0].clone());
+            app.send.queue_sent = Some(app.queue_plan());
+            *app.send.handover.lock().unwrap() = crate::Handover {
+                jobs: handed,
+                cut_off: handed > 0,
+            };
+            let report = app.settle_queue().join(" ");
+            // A new scan must not silently retarget the remaining copies.
+            app.send.devices[1].0 = "1-3".into();
+            assert_eq!(app.queue_jobs().len(), 8 - handed);
 
-        let mut h = egui_kittest::Harness::builder()
-            .with_size([720.0, 800.0])
-            .with_context_setup(|ctx| crate::framework::install_headless(ctx).expect("runtime"))
-            .build_ui_state(|ui, app: &mut StencilApp| app.send_queue_ui(ui), app);
-        settle(&mut h);
-        click(&mut h, "Send Queue");
-        assert!(has_label_containing(&h, "1-1"));
-        assert!(has_label_containing(&h, "1-2"));
-        assert!(h.state().send.summary.is_none());
-        click(&mut h, "Cancel");
-        assert_eq!(h.state().queue_jobs().len(), 7);
-        assert!(h.state().send.summary.is_none());
-        click(&mut h, "Send Queue");
-        click(&mut h, "Confirm and send queue");
-        assert!(
-            h.state().send.summary.is_some(),
-            "only now was the unsupported plan attempted"
-        );
-        assert!(!h.state().send.busy);
-        assert_eq!(h.state().queue_jobs().len(), 7);
-        assert!(report.contains("row 1 of copy 1 of Star"));
-        assert!(report.contains("still in the queue"));
+            let mut h = egui_kittest::Harness::builder()
+                .with_size([720.0, 800.0])
+                .with_context_setup(|ctx| crate::framework::install_headless(ctx).expect("runtime"))
+                .build_ui_state(|ui, app: &mut StencilApp| app.send_queue_ui(ui), app);
+            settle(&mut h);
+            click(&mut h, "Send Queue");
+            assert!(has_label_containing(&h, "1-1"));
+            assert!(has_label_containing(&h, "1-2"));
+            assert!(!has_label_containing(&h, "1-3"));
+            assert!(h.state().send.summary.is_none());
+            click(&mut h, "Cancel");
+            assert_eq!(h.state().queue_jobs().len(), 8 - handed);
+            assert!(h.state().send.summary.is_none());
+            click(&mut h, "Send Queue");
+            click(&mut h, "Confirm and send queue");
+            assert!(
+                h.state().send.summary.is_some(),
+                "only now was the unsupported plan attempted"
+            );
+            assert!(!h.state().send.busy);
+            assert_eq!(h.state().queue_jobs().len(), 8 - handed);
+            if handed > 0 {
+                assert!(report.contains("row 1 of copy 1 of Star"));
+            }
+            assert!(report.contains(&format!("still in the queue: {}", 8 - handed)));
+        }
     }
 
     #[test]

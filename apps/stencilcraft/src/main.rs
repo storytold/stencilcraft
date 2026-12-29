@@ -2396,14 +2396,14 @@ fn run_cut_rows(
 /// How far a run of jobs got, for the job queue.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Handover {
-    /// Jobs the cutter got, in order.
+    /// Rows handed to the driver, in order. Receipt may be unknown.
     pub jobs: usize,
-    /// The last of them broke off part way.
+    /// Sending the last row failed after handoff.
     pub cut_off: bool,
 }
 
-/// Run `jobs` in order with `send`, noting in `handover` how many the cutter got. `send` sets
-/// its flag once the job goes to the cutter.
+/// Run `jobs` in order with `send`, noting each handoff to the driver in `handover`.
+/// `send` sets its flag before the first write, which may itself fail.
 pub(crate) fn run_jobs(
     cancel: &std::sync::atomic::AtomicBool,
     handover: &std::sync::Mutex<Handover>,
@@ -2484,6 +2484,8 @@ pub struct SendTab {
     pub queue: Vec<send_modes::QueuedJob>,
     /// How many times Add to Queue adds the current design.
     pub queue_repeat: u8,
+    /// A retry waiting for the user to confirm the saved USB addresses.
+    pub queue_confirmation: Option<Vec<send_modes::QueuedJob>>,
     /// The queue as it went out, until the send reports how far it got.
     pub queue_sent: Option<Vec<send_modes::QueuedJob>>,
     pub handover: std::sync::Arc<std::sync::Mutex<Handover>>,
@@ -2530,6 +2532,7 @@ impl Default for SendTab {
             track_enhancing: false,
             queue: Vec::new(),
             queue_repeat: 1,
+            queue_confirmation: None,
             queue_sent: None,
             handover: Default::default(),
             all_cutters: false,
@@ -5088,6 +5091,7 @@ impl StencilApp {
             || self.tabs.pending_close_all
             || self.pending_quit
             || self.pending_revert
+            || self.send.queue_confirmation.is_some()
             || self.spelling.is_some()
             || self.about_open
             || self.file_info_open

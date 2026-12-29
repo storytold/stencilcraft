@@ -168,6 +168,19 @@ pub struct QueuedJob {
     pub addressed: bool,
 }
 
+/// A USB bus address can be reused by another cutter of the same model.
+fn usb_targets(entry: &QueuedJob) -> impl Iterator<Item = (&str, &str)> {
+    entry.jobs.iter().filter_map(|(_, command)| match command {
+        stencilcraft_engine::HardwareCommand::Cut {
+            location,
+            model,
+            bluetooth: None,
+            ..
+        } if !location.starts_with("tcp:") => Some((location.as_str(), model.as_str())),
+        _ => None,
+    })
+}
+
 /// Every job of `queue` in order, each entry repeated as asked.
 pub fn queued_jobs(queue: &[QueuedJob]) -> Vec<(Document, stencilcraft_engine::HardwareCommand)> {
     queue
@@ -447,12 +460,61 @@ impl StencilApp {
     /// Send the queue. It stays as it is until the send reports how far it got.
     fn send_queue(&mut self, wake: craft_host::Wake) {
         let plan = self.queue_plan();
+        // Look at the saved entries, before fresh jobs get their first USB address.
+        if self
+            .send
+            .queue
+            .iter()
+            .any(|q| q.addressed && usb_targets(q).next().is_some())
+        {
+            self.send.queue_confirmation = Some(plan);
+        } else {
+            self.start_queue(plan, wake);
+        }
+    }
+
+    fn start_queue(&mut self, plan: Vec<QueuedJob>, wake: craft_host::Wake) {
         if self.start_hardware_jobs(queued_jobs(&plan), wake) {
             self.send.queue_sent = Some(plan);
         }
     }
 
-    /// After a queue send, keep only the jobs the cutter did not get, and say what is left.
+    /// Confirm only this attempt, with the exact destinations that will be used.
+    fn confirm_queue_usb(&mut self, ui: &mut egui::Ui) {
+        use crate::i18n;
+        use craft_ui::dialog::Dialog;
+        use craft_ui::sections::{DialogRole, FooterButton};
+
+        let Some(plan) = &self.send.queue_confirmation else {
+            return;
+        };
+        let mut open = true;
+        let shown = Dialog::new(i18n::t("Check USB cutters before retrying"))
+            .id_salt("confirm-queue-usb")
+            .opened(Bind::bound(&mut open))
+            .buttons([
+                FooterButton::new(i18n::t("Confirm and send queue"), DialogRole::Destructive),
+                FooterButton::new(i18n::t("Cancel"), DialogRole::Cancel),
+            ])
+            .show(ui, |ui, _| {
+                let _ = Text::new(i18n::t(
+                    "A different cutter can take the same USB address after reconnecting. Check each cutter before sending the remaining jobs.",
+                )).show(ui);
+                let targets: std::collections::BTreeSet<_> = plan.iter().flat_map(usb_targets).collect();
+                for (location, model) in targets {
+                    let _ = Text::new(format!("{location} — {model}")).show(ui);
+                }
+            });
+        if shown.output.picked == Some(0) {
+            if let Some(plan) = self.send.queue_confirmation.take() {
+                self.start_queue(plan, crate::framework::root_wake(ui.ctx()));
+            }
+        } else if !open || shown.output.closed.is_some() {
+            self.send.queue_confirmation = None;
+        }
+    }
+
+    /// Keep the rows that never reached the driver, and say what is left.
     pub(crate) fn settle_queue(&mut self) -> Vec<String> {
         let Some(plan) = self.send.queue_sent.take() else {
             return Vec::new();
@@ -461,27 +523,31 @@ impl StencilApp {
         let mut lines = Vec::new();
         if handover.cut_off {
             let mut before = handover.jobs.saturating_sub(1);
-            let broke_off = plan.iter().find(|q| {
-                let total = q.jobs.len() * usize::from(q.repeat);
-                let here = before < total;
-                before = before.saturating_sub(total);
-                here
-            });
-            if let Some(entry) = broke_off {
-                lines.push(crate::i18n::fill(
-                    "{name} was partly sent and is no longer in the queue. Check the cutter before adding it again.",
-                    &[("name", &entry.name)],
-                ));
+            for entry in &plan {
+                let rows = entry.jobs.len();
+                let total = rows * usize::from(entry.repeat);
+                if before < total {
+                    lines.push(crate::i18n::fill(
+                        "Sending stopped at row {row} of copy {copy} of {name}. That row was removed from the queue. Check the cutter before adding it again.",
+                        &[("name", &entry.name), ("row", &(before % rows + 1).to_string()), ("copy", &(before / rows + 1).to_string())],
+                    ));
+                    break;
+                }
+                before -= total;
             }
         }
         // With nothing sent the queue stays as it was, still to be copied to the cutters.
         if handover.jobs > 0 {
             self.send.queue = unsent(plan, handover.jobs);
+            // A retry also keeps its original target after a single-cutter send.
+            for entry in &mut self.send.queue {
+                entry.addressed = true;
+            }
         }
         let waiting = queued_jobs(&self.send.queue).len();
         if waiting > 0 {
             lines.push(crate::i18n::fill(
-                "Jobs not sent and still in the queue: {count}",
+                "Unsent rows and copies still in the queue: {count}",
                 &[("count", &waiting.to_string())],
             ));
         }
@@ -490,6 +556,10 @@ impl StencilApp {
 
     /// The Send tab's job queue: add the open design, see and remove queued ones, send all.
     pub fn send_queue_ui(&mut self, ui: &mut egui::Ui) {
+        if self.send.queue_confirmation.is_some() {
+            self.confirm_queue_usb(ui);
+            return;
+        }
         Divider::horizontal().show(ui);
         let _ = Text::new("Job queue").role(TypeRole::Label).show(ui);
         let numbers = self.locale_numbers.clone();
@@ -891,6 +961,59 @@ impl StencilApp {
 mod tests {
     use super::*;
     use stencilcraft_engine::Command;
+
+    #[cfg(all(
+        feature = "usb",
+        not(any(target_os = "freebsd", target_arch = "wasm32"))
+    ))]
+    #[test]
+    fn retrying_an_interrupted_queue_requires_confirming_the_saved_usb_addresses() {
+        use crate::ui_e2e::{click, has_label_containing, settle};
+
+        let mut app = StencilApp::new(None);
+        app.send.model = "cameo-4";
+        app.send.device = "1-1".into();
+        app.send.devices = vec![
+            ("1-1".into(), "cameo-4".into(), "Cameo 4".into()),
+            // Unknown model keeps even the confirmed plan away from the hardware worker.
+            ("1-2".into(), "unsupported".into(), "Test cutter".into()),
+        ];
+        app.send.all_cutters = true;
+        app.engine.doc.meta.title = "Star".into();
+        app.queue_current(2);
+        let entry = &mut app.send.queue[0];
+        entry.jobs.push(entry.jobs[0].clone());
+        app.send.queue_sent = Some(app.queue_plan());
+        *app.send.handover.lock().unwrap() = crate::Handover {
+            jobs: 1,
+            cut_off: true,
+        };
+        let report = app.settle_queue().join(" ");
+        assert_eq!(app.queue_jobs().len(), 7);
+
+        let mut h = egui_kittest::Harness::builder()
+            .with_size([720.0, 800.0])
+            .with_context_setup(|ctx| crate::framework::install_headless(ctx).expect("runtime"))
+            .build_ui_state(|ui, app: &mut StencilApp| app.send_queue_ui(ui), app);
+        settle(&mut h);
+        click(&mut h, "Send Queue");
+        assert!(has_label_containing(&h, "1-1"));
+        assert!(has_label_containing(&h, "1-2"));
+        assert!(h.state().send.summary.is_none());
+        click(&mut h, "Cancel");
+        assert_eq!(h.state().queue_jobs().len(), 7);
+        assert!(h.state().send.summary.is_none());
+        click(&mut h, "Send Queue");
+        click(&mut h, "Confirm and send queue");
+        assert!(
+            h.state().send.summary.is_some(),
+            "only now was the unsupported plan attempted"
+        );
+        assert!(!h.state().send.busy);
+        assert_eq!(h.state().queue_jobs().len(), 7);
+        assert!(report.contains("row 1 of copy 1 of Star"));
+        assert!(report.contains("still in the queue"));
+    }
 
     #[test]
     fn grouped_speed_uses_the_plotter_limits() {

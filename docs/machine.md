@@ -246,6 +246,34 @@ CLI:
   `--device tcp://HOST:PORT` performs the real send (the deliberate step; USB and serial
   need the matching feature).
 
+## Serial (COM port) cutters (hardware validation pending)
+
+HP-GL and DMPL cutters (the two generic profiles) on a serial port, including USB cutters
+that appear as a COM port, can be sent to from the desktop app. It is in the default build.
+
+- Desktop: the Send tab has a **Serial port** section. **Find serial ports** lists the
+  computer's ports; the name can also be typed (`COM3`, `/dev/ttyUSB0`). Choose the baud
+  rate (default 9600) and flow control (none, hardware RTS/CTS or software XON/XOFF) set on
+  the cutter, then **Validate serial cut** before **Send cut to serial port**. The line is
+  8 data bits, no parity, 1 stop bit. It sends the whole design, or the enabled rows of a
+  send mode; the job queue and the Machine menu's Cut and Test Cut are not offered for it.
+- Engine and desktop MCP: `hardware.serial_ports`, then `hardware.cut` with `serial:PORT` as
+  `location`, optional `serial` settings and `send: true`.
+
+While the cutter holds the computer off, the send waits; it gives up after two minutes with
+no data taken. **Machine › Cancel** stops sending and drops what still waits in the port
+driver (the message says so when the driver refuses), but does not stop the cutter, so check it
+before sending again. The app remembers which device a port name stood for when it was listed or
+first sent to. On Windows, `COM3` and `\\.\COM3` share the same identity check.
+Before opening the port for each row, the app checks the port list. A changed identity blocks
+the send until you list the ports again. A swap between the check and opening the port can
+go undetected. Adapters without a USB serial number and built-in ports cannot be told apart this way,
+and a name that is not in the list, such as a symlink, is not checked. Without flow control
+a long job can overrun a cutter's buffer. Sent bytes do not mean the cutter has finished.
+
+On Linux the user needs access to the port, often through the `dialout` or `uucp` group.
+Not yet tried on a cutter.
+
 ## Network plotters (hardware validation pending)
 
 A plotter, print server or serial-to-Ethernet bridge that takes the plot data on a raw

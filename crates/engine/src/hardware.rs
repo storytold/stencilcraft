@@ -17,6 +17,9 @@ pub enum HardwareCommand {
     /// List paired Linux Classic serial cutters without opening a connection.
     #[serde(rename = "hardware.bluetooth_classic_devices")]
     BluetoothClassicDevices,
+    /// List this computer's serial (COM) ports without opening one.
+    #[serde(rename = "hardware.serial_ports")]
+    SerialPorts,
     /// Ask the USB cutter at `location` whether it is ready, busy or without media, and for its
     /// firmware version. Nothing moves.
     #[serde(rename = "hardware.status")]
@@ -25,8 +28,8 @@ pub enum HardwareCommand {
     #[serde(rename = "hardware.cut")]
     Cut {
         model: String,
-        /// A `location` from discovery, or `tcp://HOST:PORT` (also `tcp:HOST:PORT`) for a
-        /// plotter on the network.
+        /// A `location` from discovery, `tcp://HOST:PORT` (also `tcp:HOST:PORT`) for a
+        /// plotter on the network, or `serial:PORT` for one on a serial (COM) port.
         location: String,
         mat: machine::Mat,
         force: u32,
@@ -52,6 +55,9 @@ pub enum HardwareCommand {
         /// (Linux only) a Classic RFCOMM device paired outside the app.
         #[serde(default)]
         bluetooth: Option<BluetoothTarget>,
+        /// How to open a `serial:PORT` location; omitted is 9600 baud and no flow control.
+        #[serde(default)]
+        serial: Option<SerialSettings>,
         #[serde(default)]
         send: bool,
         /// Path order: `roller` (default), `speed` or `none` (document order).
@@ -89,6 +95,33 @@ pub struct BluetoothTarget {
     /// Use Bluetooth LE instead of Classic RFCOMM.
     #[serde(default)]
     pub ble: bool,
+}
+
+/// The line settings of a `serial:PORT` cutter; they have to match the cutter's own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SerialSettings {
+    #[serde(default = "default_baud")]
+    pub baud: u32,
+    #[serde(default)]
+    pub flow: machine::SerialFlow,
+    /// The `identity` `hardware.serial_ports` gave for the port: the send is refused when
+    /// another device holds the name by then. Omitted sends to whatever holds it.
+    #[serde(default)]
+    pub identity: Option<String>,
+}
+
+impl Default for SerialSettings {
+    fn default() -> Self {
+        Self {
+            baud: default_baud(),
+            flow: machine::SerialFlow::None,
+            identity: None,
+        }
+    }
+}
+
+fn default_baud() -> u32 {
+    machine::DEFAULT_BAUD
 }
 
 fn one() -> u8 {
@@ -144,6 +177,9 @@ fn execute(
             "Bluetooth Classic requires a Linux build with Bluetooth enabled".into(),
         ));
     }
+    if matches!(command, HardwareCommand::SerialPorts) {
+        return serial_ports();
+    }
     if let HardwareCommand::Status { location } = command {
         return usb_status(location);
     }
@@ -151,6 +187,7 @@ fn execute(
         model,
         location,
         bluetooth,
+        serial,
         send,
         packet_bytes,
         ..
@@ -171,6 +208,22 @@ fn execute(
             "Network sends are for GP-GL, HP-GL and DMPL plotters".into(),
         ));
     }
+    let serial_port = machine::serial_port(location)?;
+    if serial.is_some() && serial_port.is_none() {
+        return Err(machine::MachineError::Config(
+            "Serial settings need a serial:PORT location".into(),
+        ));
+    }
+    if serial_port.is_some() && bluetooth.is_some() {
+        return Err(machine::MachineError::Config(
+            "Give a serial port or a Bluetooth target, not both".into(),
+        ));
+    }
+    if serial_port.is_some() && !machine::serial_capable(caps) {
+        return Err(machine::MachineError::Config(
+            "Serial sends are for HP-GL and DMPL cutters".into(),
+        ));
+    }
     if !send {
         let mut reply =
             serde_json::json!({"model":model,"bytes":program.to_stream().len(),"sent":false});
@@ -179,6 +232,17 @@ fn execute(
     }
     if let Some(address) = network {
         send_network(caps, address, &job, cancel)
+    } else if let Some(port) = serial_port {
+        let settings = serial.clone().unwrap_or_default();
+        check_cancellation(cancel)?;
+        if let Some(expected) = &settings.identity {
+            machine::check_serial_identity(port, expected, &machine::list_serial_ports()?)?;
+        }
+        let report =
+            machine::send_serial(caps, port, settings.baud, settings.flow, &program, cancel)?;
+        let mut reply = serde_json::json!({"sent":true,"bytes":report.bytes});
+        note_not_sent(caps, &mut reply);
+        Ok(reply)
     } else if let Some(target) = bluetooth {
         send_bluetooth(caps, target, &job, cancel)
     } else {
@@ -190,6 +254,23 @@ fn execute(
             cancel,
         )
     }
+}
+
+/// `{"serial_ports": [{location, port, product, identity}]}`; `location` goes into
+/// `hardware.cut`, `identity` into its `serial` settings.
+fn serial_ports() -> Result<serde_json::Value, machine::MachineError> {
+    let ports: Vec<_> = machine::list_serial_ports()?
+        .into_iter()
+        .map(|p| {
+            serde_json::json!({
+                "location": format!("serial:{}", p.port),
+                "port": p.port,
+                "product": p.product,
+                "identity": p.identity,
+            })
+        })
+        .collect();
+    Ok(serde_json::json!({ "serial_ports": ports }))
 }
 
 /// The byte stream the cutter would receive for a `hardware.cut` command, built with the
@@ -866,6 +947,7 @@ mod tests {
             passes: 1,
             mirror: false,
             bluetooth: None,
+            serial: None,
             send: true,
             order: None,
             interior_first: true,
@@ -899,6 +981,7 @@ mod tests {
             passes: 1,
             mirror: false,
             bluetooth: None,
+            serial: None,
             send: false,
             order: None,
             interior_first: true,
@@ -968,6 +1051,7 @@ mod tests {
             passes: 1,
             mirror: false,
             bluetooth: None,
+            serial: None,
             send: false,
             order: None,
             interior_first: true,
@@ -1015,6 +1099,7 @@ mod tests {
             passes: 1,
             mirror: false,
             bluetooth: None,
+            serial: None,
             send: false,
             order: None,
             interior_first: true,

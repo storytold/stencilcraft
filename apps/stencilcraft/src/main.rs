@@ -125,6 +125,7 @@ mod pixscan;
 mod print_marks;
 mod send_modes;
 mod send_network;
+mod send_serial;
 mod sizing_templates;
 mod text_tool;
 mod tool_rail;
@@ -2425,6 +2426,13 @@ pub struct SendTab {
     pub bluetooth_channel: u8,
     /// The `HOST:PORT` typed for a network plotter.
     pub network_address: String,
+    /// Serial (COM) ports found, as (name, label), then the chosen port and its line settings.
+    pub serial_ports: Vec<(String, String)>,
+    /// The device each port name stood for when it was found or first sent to.
+    pub serial_devices: std::collections::HashMap<String, String>,
+    pub serial_port: String,
+    pub serial_baud: u32,
+    pub serial_flow: stencilcraft_machine::SerialFlow,
     pub hardware_result: HardwareResult,
     pub busy: bool,
     /// Stop waiting for completion and skip subsequent rows. This does not stop motion.
@@ -2476,6 +2484,11 @@ impl Default for SendTab {
             bluetooth_address: String::new(),
             bluetooth_channel: 1,
             network_address: String::new(),
+            serial_ports: Vec::new(),
+            serial_devices: Default::default(),
+            serial_port: String::new(),
+            serial_baud: stencilcraft_machine::DEFAULT_BAUD,
+            serial_flow: stencilcraft_machine::SerialFlow::None,
             hardware_result: Default::default(),
             busy: false,
             cancel: Default::default(),
@@ -3361,6 +3374,7 @@ impl StencilApp {
             self.send.device.clear();
             self.send.bluetooth_address.clear();
             self.send.network_address.clear();
+            self.send.serial_port.clear();
             self.send.manual_classic = false;
             self.send.firmware = None;
             self.send.summary = None;
@@ -7567,6 +7581,7 @@ impl StencilApp {
                     ble: self.send.connection_mode == MakeConnection::BluetoothLe,
                 }
             }),
+            serial: None,
             send,
             order: Some(self.send.order.clone()),
             interior_first: self.send.interior_first,
@@ -7596,7 +7611,38 @@ impl StencilApp {
             self.send.busy = false;
             match result {
                 Ok(stencilcraft_engine::Effect::Hardware(value)) => {
-                    if let Some(devices) = value
+                    if let Some(ports) = value["serial_ports"].as_array() {
+                        self.send.serial_ports = ports
+                            .iter()
+                            .filter_map(|p| {
+                                let port = p["port"].as_str()?;
+                                let label = match p["product"].as_str() {
+                                    Some(product) => format!("{port} ({product})"),
+                                    None => port.to_owned(),
+                                };
+                                Some((port.to_owned(), label))
+                            })
+                            .collect();
+                        // Listing the ports again confirms what is on them now.
+                        self.send.serial_devices = ports
+                            .iter()
+                            .filter_map(|p| {
+                                Some((
+                                    p["port"].as_str()?.to_owned(),
+                                    p["identity"].as_str()?.to_owned(),
+                                ))
+                            })
+                            .collect();
+                        if self.send.serial_port.is_empty()
+                            && let [(only, _)] = self.send.serial_ports.as_slice()
+                        {
+                            self.send.serial_port = only.clone();
+                        }
+                        self.send.summary = Some(vec![i18n::fill(
+                            "Serial ports found: {count}",
+                            &[("count", &self.send.serial_ports.len().to_string())],
+                        )]);
+                    } else if let Some(devices) = value
                         .as_array()
                         .or_else(|| value.get("bluetooth_devices").and_then(|d| d.as_array()))
                     {
@@ -7713,7 +7759,7 @@ impl StencilApp {
         if !profile.is_some_and(machine_catalog::direct) {
             self.offline_make_ui(ui, profile);
             if let Some(profile) = profile.filter(|c| send_network::network_capable(c)) {
-                self.network_send_ui(ui, profile);
+                self.plotter_send_ui(ui, profile);
             }
             return;
         }

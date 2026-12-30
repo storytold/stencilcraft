@@ -189,7 +189,10 @@ clean-room posture for studying Silhouette Studio and Cricut Design Space.
     scope without a public protocol. A GP-GL, HP-GL or DMPL plotter can be reached at a
     typed `tcp://HOST:PORT`; missing: a desktop entry for Grbl and Silhouette models, send
     modes, the job queue, Test Cut and status over the network, discovery, and any try on a
-    real plotter.
+    real plotter. The desktop sends to HP-GL and DMPL cutters on a serial (COM) port with
+    a chosen baud rate and flow control; missing: GP-GL plotters over serial, the job queue,
+    Test Cut and status, data bits and parity, remembering the port, and any try on a real
+    cutter.
 23. **Path editing tools**: the desktop now has Silhouette's drawing set — Line, Polyline,
     Curve, Arc, Freehand, Smooth Freehand, Knife and Eraser — with Shift/Alt modifiers,
     polygon/star/corner options, and point editing with click-to-add, a right-click point

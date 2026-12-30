@@ -222,6 +222,9 @@ pub fn command_supported(command: &stencilcraft_engine::HardwareCommand) -> bool
     if location.trim().starts_with("tcp:") {
         return caps(model).is_some_and(crate::send_network::network_capable);
     }
+    if location.trim().starts_with("serial:") {
+        return caps(model).is_some_and(crate::send_serial::serial_capable);
+    }
     let mode = bluetooth.as_ref().map_or(MakeConnection::Usb, |bt| {
         if bt.ble {
             MakeConnection::BluetoothLe
@@ -385,6 +388,8 @@ impl StencilApp {
             "Design only. Choose a machine for its preparation settings."
         } else if gcode {
             "File export only in Make. Export G-code for your machine controller."
+        } else if profile.is_some_and(crate::send_serial::serial_capable) {
+            "No USB or Bluetooth connection here. Export SVG or DXF, or send to a serial port or over the network below."
         } else if profile.is_some_and(crate::send_network::network_capable) {
             "No USB or Bluetooth connection here. Export SVG or DXF, or send over the network below."
         } else {

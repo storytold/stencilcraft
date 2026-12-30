@@ -252,6 +252,19 @@ impl Session {
     }
 
     fn run_command(&mut self, command: Command) -> Result<serde_json::Value, ProtocolError> {
+        // A pair of filesystem roots grants no permission to operate a serial device.
+        if self.roots.is_some()
+            && let Command::Hardware(stencilcraft_engine::HardwareCommand::Cut {
+                location,
+                send: true,
+                ..
+            }) = &command
+            && matches!(stencilcraft_machine::serial_port(location), Ok(Some(_)))
+        {
+            return Err(ProtocolError::Bad(
+                "Serial sends require the desktop control connection. Standalone MCP can validate the cut.".into(),
+            ));
+        }
         // A document can stay open across filesystem changes. Check stored
         // references again before the engine can lay out or duplicate live text.
         // Removing objects and retaining existing outlines never load a font.
@@ -3012,6 +3025,36 @@ mod tests {
         assert!(std::fs::read_to_string(output).unwrap().contains("<svg"));
         assert_eq!(std::fs::read(original).unwrap(), b"keep");
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn confined_session_can_validate_but_cannot_send_a_serial_cut() {
+        let (mut session, base) = confined_session("serial");
+        session
+            .engine
+            .run(Command::ShapeAddRect {
+                x: 10.0,
+                y: 10.0,
+                width: 10.0,
+                height: 10.0,
+            })
+            .unwrap();
+        let request = |send: bool| {
+            serde_json::json!({
+                "id": 1, "method": "command.execute", "params": {
+                    "command": "hardware.cut",
+                    "params": { "model": "generic-hpgl", "location": " serial:synthetic-port ",
+                        "mat": "none", "force": 10, "speed": 5, "send": send }
+                }
+            })
+        };
+        assert!(ok(&mut session, request(false)));
+        let reply = session
+            .handle_line(&request(true).to_string())
+            .unwrap()
+            .unwrap();
+        assert!(reply.contains("Serial sends require the desktop control connection"));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

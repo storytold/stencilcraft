@@ -39,7 +39,7 @@ stencilcraft-tiling = { workspace = true }
 stencilcraft-testkit = { workspace = true }
 
 [features]
-serial = ["stencilcraft-machine/serial"]
+serial = ["stencilcraft-machine/serial", "stencilcraft-engine/serial"]
 usb = ["stencilcraft-machine/usb"]
 
 [dev-dependencies]

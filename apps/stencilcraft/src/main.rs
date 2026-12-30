@@ -2024,6 +2024,9 @@ pub struct StencilApp {
     command_bridge: framework::CommandBridge,
     pub view: stencilcraft_ui_egui::View,
     pub pending_view_command: Option<CanvasViewCommand>,
+    /// Ctrl+D pressed in a text field: duplicate on the next pass, once the field has applied
+    /// its draft.
+    pending_duplicate: bool,
     /// Apply status-bar zoom changes at the canvas center once its bounds are known.
     pub pending_zoom: Option<f32>,
     pub kerf_preview: bool,
@@ -2771,6 +2774,7 @@ impl StencilApp {
             command_bridge: framework::CommandBridge::default(),
             view: stencilcraft_ui_egui::View::default(),
             pending_view_command: None,
+            pending_duplicate: false,
             pending_zoom: None,
             kerf_preview: false,
             kerf_preview_cache: None,
@@ -5151,6 +5155,7 @@ impl StencilApp {
         stencilcraft_ui_egui::set_length_unit(self.prefs.length_unit);
         self.snap_suspended = craft_ui::runtime::pointer::mods(ctx).cmd;
         let clipboard = std::mem::take(&mut self.pending_clipboard);
+        let duplicate = std::mem::take(&mut self.pending_duplicate);
         // Modal dialogs can open before their first frame mounts an overlay.
         if self.modal_open() {
             return;
@@ -5193,6 +5198,10 @@ impl StencilApp {
                 self.handle_menu_action(TopMenuAction::HelpManual);
             }
             return;
+        }
+        // Before this pass's own keys: a Delete typed after Ctrl+D is meant for the copy.
+        if duplicate && !self.send_mode {
+            self.duplicate_selection();
         }
         let mut fired_clip = false;
         let mut fired_undo = false;
@@ -5238,6 +5247,18 @@ impl StencilApp {
                 || take_shortcut(ctx, Mods::NONE, Key::Backspace))
         {
             self.delete_selection();
+            return;
+        }
+        // A number field keeps focus after Enter, and Ctrl+D edits no text, so it still means
+        // Duplicate there. As a click on the menu does, end the edit first: a typed size belongs
+        // to the original, not to the copy.
+        if !self.send_mode
+            && crate::framework::editing_text(ctx)
+            && take_shortcut(ctx, Mods::CMD, Key::D)
+        {
+            craft_ui::runtime::focus::release_keyboard(ctx);
+            self.pending_duplicate = true;
+            craft_ui::runtime::frame::request_repaint(ctx);
             return;
         }
         // Only a focused text field keeps the keys: canvas controls (the selection box, a

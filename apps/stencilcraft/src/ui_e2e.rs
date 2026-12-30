@@ -1689,6 +1689,109 @@ fn cmd_z_and_cmd_shift_z_work_after_committing_a_number_field() {
 }
 
 #[test]
+fn cmd_d_duplicates_while_a_number_field_has_focus() {
+    use craft_keymap::{Key, Mods};
+    for commit_first in [true, false] {
+        let mut h = boot_app();
+        h.state_mut().run_command(Command::ShapeAddRect {
+            x: 10.0,
+            y: 10.0,
+            width: 40.0,
+            height: 30.0,
+        });
+        h.state_mut().select_latest_shape();
+        h.run_steps(6);
+        let original = h.state().selected_shapes.clone();
+
+        let field_pos = options_width_field_center(&h);
+        click_at(&mut h, field_pos);
+        press_chord(&mut h, Mods::CMD, Key::A);
+        h.event(egui::Event::Text("80".to_string()));
+        h.run_steps(2);
+        if commit_first {
+            press_chord(&mut h, Mods::NONE, Key::Enter);
+        }
+        assert!(crate::framework::editing_text(&h.ctx));
+
+        press_chord(&mut h, Mods::CMD, Key::D);
+        assert_eq!(h.state().engine.doc.shape_count(), 2);
+        assert_ne!(h.state().selected_shapes, original, "the copy is selected");
+        // The typed size reached the original before it was copied.
+        assert!((selected_width(h.state()) - 80.0).abs() < 1e-3);
+        h.state_mut().set_selection(original);
+        assert!((selected_width(h.state()) - 80.0).abs() < 1e-3);
+    }
+}
+
+/// A rectangle selected, the W field focused, and Cmd+D pressed for one pass only: the
+/// duplicate is still waiting for the field to end its edit.
+fn boot_with_a_waiting_duplicate() -> App {
+    let mut h = boot_app();
+    h.state_mut().run_command(Command::ShapeAddRect {
+        x: 10.0,
+        y: 10.0,
+        width: 40.0,
+        height: 30.0,
+    });
+    h.state_mut().select_latest_shape();
+    h.run_steps(6);
+    let field_pos = options_width_field_center(&h);
+    click_at(&mut h, field_pos);
+    assert!(crate::framework::editing_text(&h.ctx));
+    key_down(&mut h, craft_keymap::Mods::CMD, craft_keymap::Key::D);
+    h.run_steps(1);
+    assert_eq!(h.state().engine.doc.shape_count(), 1, "still waiting");
+    h
+}
+
+fn key_down(h: &mut App, mods: craft_keymap::Mods, key: craft_keymap::Key) {
+    let platform = craft_keymap::egui::platform(&h.ctx);
+    let (key, modifiers) = craft_keymap::Chord::new(mods, key).to_egui_input(platform);
+    h.event(egui::Event::Key {
+        key,
+        physical_key: Some(key),
+        pressed: true,
+        repeat: false,
+        modifiers,
+    });
+}
+
+#[test]
+fn delete_right_after_cmd_d_in_a_field_removes_the_copy() {
+    let mut h = boot_with_a_waiting_duplicate();
+    let original = h.state().selected_shapes.clone();
+    key_down(&mut h, craft_keymap::Mods::NONE, craft_keymap::Key::Delete);
+    h.run_steps(4);
+    let left: Vec<u64> = h.state().engine.doc.shapes().map(|s| s.id).collect();
+    assert_eq!(left, original);
+    assert_eq!(
+        h.state().engine.undo_labels().len(),
+        3,
+        "added, duplicated, deleted"
+    );
+}
+
+#[test]
+fn cmd_d_in_a_field_never_duplicates_in_another_tab() {
+    let mut h = boot_with_a_waiting_duplicate();
+    let app = h.state_mut();
+    let first = app.tabs.active;
+    assert!(app.open_blank_tab());
+    app.run_command(Command::ShapeAddRect {
+        x: 0.0,
+        y: 0.0,
+        width: 10.0,
+        height: 10.0,
+    });
+    app.select_latest_shape();
+    h.run_steps(4);
+    assert_eq!(h.state().engine.doc.shape_count(), 1);
+    h.state_mut().switch_tab(first);
+    h.run_steps(4);
+    assert_eq!(h.state().engine.doc.shape_count(), 1);
+}
+
+#[test]
 fn cmd_z_and_cmd_shift_z_work_with_a_floating_panel_open() {
     use craft_behavior::dock::Action;
     use craft_keymap::{Key, Mods};

@@ -155,6 +155,7 @@ impl StencilApp {
 
     /// Drafts and previews belong to the live document; they end when it changes.
     pub(crate) fn end_live_drafts(&mut self) {
+        self.pending_duplicate = false;
         self.text_session = None;
         self.distort = None;
         self.pen_draft = None;

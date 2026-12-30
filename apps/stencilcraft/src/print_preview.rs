@@ -16,6 +16,7 @@ pub struct PrintPreview {
     texture: egui::TextureHandle,
     /// The page size it shows, millimetres.
     page_mm: (f64, f64),
+    marks: Option<Vec<[f64; 4]>>,
 }
 
 /// The dpi that fits a `width` × `height` mm page into the preview.
@@ -35,9 +36,19 @@ impl StencilApp {
             self.print_via_pdf();
             return;
         }
-        let doc = &self.engine.doc;
-        let (w, h) = (doc.board.width_mm, doc.board.height_mm);
-        let rendered = stencilcraft_import::render(doc, preview_dpi(w, h));
+        let preview_doc = match self.try_document_with_live_pen_draft() {
+            Ok(doc) => doc,
+            Err(e) => {
+                self.status = format!("print preview: {e}");
+                return;
+            }
+        };
+        let (w, h) = (preview_doc.board.width_mm, preview_doc.board.height_mm);
+        let marks = self
+            .prefs
+            .print_cut_marks
+            .then(|| self.page_marks_for_doc(&preview_doc, w, h));
+        let rendered = stencilcraft_import::render(&preview_doc, preview_dpi(w, h));
         match rendered {
             Ok(pixels) => {
                 let (pw, ph) = pixels.dimensions();
@@ -50,6 +61,7 @@ impl StencilApp {
                 self.print_preview = Some(PrintPreview {
                     texture,
                     page_mm: (w, h),
+                    marks,
                 });
             }
             Err(e) => self.status = format!("print preview: {e}"),
@@ -62,10 +74,7 @@ impl StencilApp {
         let Some(preview) = self.print_preview.as_ref() else {
             return;
         };
-        let marks = self
-            .prefs
-            .print_cut_marks
-            .then(|| self.page_marks(preview.page_mm.0, preview.page_mm.1));
+        let marks = preview.marks.clone();
         let texture = preview.texture.clone();
         let page_mm = preview.page_mm;
         let mut open = true;

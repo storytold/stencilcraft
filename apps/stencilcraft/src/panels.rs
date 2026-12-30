@@ -178,12 +178,34 @@ impl OffsetDraft {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct OffsetShapeInput {
+    id: u64,
+    path: BezPath,
+    hidden: bool,
+    locked: bool,
+}
+
 /// Preview outlines and what they were made from, so they are not rebuilt every frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OffsetPreview {
     pub source: Vec<BezPath>,
     pub draft: OffsetDraft,
     pub result: Result<Vec<BezPath>, String>,
+    selected_inputs: Vec<OffsetShapeInput>,
+    pen_draft: Option<craft_draw::ui::pen::EditSubpath>,
+    pen_resumed: Option<crate::PenResumedPath>,
+    resumed_container_locked: bool,
+}
+
+/// Default point type created by clicks in the Pen tool.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PenPointMode {
+    /// Sharp corner anchors with straight segments unless dragged.
+    #[default]
+    Corner,
+    /// Smooth anchors whose handles automatically adapt to avoid sharp peaks.
+    Smooth,
 }
 
 /// State of the Silhouette-style panels.
@@ -232,6 +254,14 @@ pub struct PanelState {
     pub eraser_size_mm: f64,
     /// Freehand: close strokes automatically when ending near their start point.
     pub freehand_auto_close: bool,
+    /// Pen: preview the next segment as a dashed rubber band.
+    pub pen_rubber_band: bool,
+    /// Pen: insert an anchor on a draft segment or delete an intermediate anchor on click.
+    pub pen_auto_add_delete: bool,
+    /// Pen: Curvature mode (smooth auto-fitted curves) instead of classic Bezier Pen.
+    pub pen_curvature: bool,
+    /// Pen: default node type created by clicks (Corner or auto-adapted Smooth).
+    pub pen_point_mode: PenPointMode,
 }
 
 impl PanelState {
@@ -304,6 +334,10 @@ impl Default for PanelState {
             eraser_round: true,
             eraser_size_mm: 5.0,
             freehand_auto_close: true,
+            pen_rubber_band: true,
+            pen_auto_add_delete: true,
+            pen_curvature: false,
+            pen_point_mode: PenPointMode::default(),
         }
     }
 }
@@ -608,6 +642,9 @@ pub(crate) fn hint(ui: &mut egui::Ui, text: &str) {
 impl StencilApp {
     /// Run `command`; when it adds shapes, select them (with the old selection when `keep`).
     pub(crate) fn run_adding(&mut self, command: Command, keep: bool, done: &str) {
+        if self.pen_resumed.is_some() && !self.commit_live_pen_draft() {
+            return;
+        }
         match self.engine.run(command) {
             Ok(Effect::ShapesAdded { ids } | Effect::Selection { ids }) => {
                 let mut selection = if keep {
@@ -635,6 +672,12 @@ impl StencilApp {
     }
 
     pub fn handle_edit_action(&mut self, action: EditAction) {
+        if !matches!(action, EditAction::UnlockAll | EditAction::Offset { .. })
+            && self.pen_resumed.is_some()
+            && !self.commit_live_pen_draft()
+        {
+            return;
+        }
         let ids = self.selected_shapes.clone();
         let gap_mm = self.panels.gap_mm;
         match action {
@@ -1203,20 +1246,60 @@ impl StencilApp {
 
     /// Rebuild the offset preview when the selection, its paths or the draft changed.
     pub fn refresh_offset_preview(&mut self) {
+        let draft = self.panels.offset.clone();
+        let selected_inputs: Vec<OffsetShapeInput> = self
+            .selected_shapes
+            .iter()
+            .filter_map(|&id| {
+                self.engine.doc.get_shape(id).map(|s| OffsetShapeInput {
+                    id,
+                    path: s.path.clone(),
+                    hidden: s.hidden,
+                    locked: s.locked,
+                })
+            })
+            .collect();
+        let resumed_selected = self
+            .pen_resumed
+            .as_ref()
+            .is_some_and(|r| self.selected_shapes.contains(&r.shape_id));
+        let resumed_container_locked = if resumed_selected {
+            self.pen_resumed.as_ref().is_some_and(|r| {
+                self.engine
+                    .doc
+                    .layers
+                    .iter()
+                    .any(|l| l.locked && l.members.contains(&r.shape_id))
+                    || self
+                        .engine
+                        .doc
+                        .operations
+                        .iter()
+                        .any(|o| o.locked && o.members.contains(&r.shape_id))
+            })
+        } else {
+            false
+        };
+        if self.panels.offset_preview.as_ref().is_some_and(|p| {
+            p.draft == draft
+                && p.selected_inputs == selected_inputs
+                && p.resumed_container_locked == resumed_container_locked
+                && p.pen_draft == self.pen_draft
+                && p.pen_resumed == self.pen_resumed
+        }) {
+            return;
+        }
+        let preview_doc = resumed_selected.then(|| self.preview_document_with_live_pen_draft());
+        let doc = preview_doc.as_ref().unwrap_or(&self.engine.doc);
         let source: Vec<BezPath> = self
             .selected_shapes
             .iter()
-            .filter_map(|id| self.engine.doc.get_shape(*id).map(|s| s.path.clone()))
+            .filter_map(|id| {
+                doc.get_shape(*id)
+                    .filter(|s| stencilcraft_ui_egui::is_selectable(s))
+                    .map(|s| s.path.clone())
+            })
             .collect();
-        let draft = self.panels.offset.clone();
-        if self
-            .panels
-            .offset_preview
-            .as_ref()
-            .is_some_and(|p| p.source == source && p.draft == draft)
-        {
-            return;
-        }
         let distance = if draft.internal {
             -draft.distance_mm.abs()
         } else {
@@ -1246,11 +1329,22 @@ impl StencilApp {
             source,
             draft,
             result,
+            selected_inputs,
+            pen_draft: self.pen_draft.clone(),
+            pen_resumed: self.pen_resumed.clone(),
+            resumed_container_locked,
         });
     }
 
     pub fn offset_panel(&mut self, ui: &mut egui::Ui) {
-        let any = !self.selected_shapes.is_empty();
+        let any = self.selected_shapes.iter().any(|&id| {
+            !self.resumed_pen_deletes_shape(id)
+                && self
+                    .engine
+                    .doc
+                    .get_shape(id)
+                    .is_some_and(stencilcraft_ui_egui::is_selectable)
+        });
         let numbers = self.locale_numbers.clone();
         let before = self.panels.offset.clone();
         let mut apply = false;
@@ -1345,8 +1439,13 @@ impl StencilApp {
             self.panels.offset_preview = None;
         }
         if apply {
-            let command = self.panels.offset.command(self.selected_shapes.clone());
-            self.run_adding(command, false, "offset added");
+            if self.pen_resumed.is_some() && !self.commit_live_pen_draft() {
+                return;
+            }
+            if !self.selected_shapes.is_empty() {
+                let command = self.panels.offset.command(self.selected_shapes.clone());
+                self.run_adding(command, false, "offset added");
+            }
             self.panels.offset.armed = false;
             self.panels.offset_preview = None;
         }

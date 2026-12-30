@@ -48,6 +48,12 @@ impl StencilApp {
     /// Object › Attach / Detach: attach the selection (kept together on the mat), or detach
     /// it when it is attached.
     pub fn toggle_attach(&mut self) {
+        if self.pen_resumed.is_some() && !self.commit_live_pen_draft() {
+            return;
+        }
+        if self.selected_shapes.is_empty() {
+            return;
+        }
         let ids = self.selected_shapes.clone();
         let command = if self.selection_attached() {
             ProductionCommand::Detach { ids: ids.clone() }
@@ -60,6 +66,12 @@ impl StencilApp {
 
     /// Object › Flatten: merge the selection into one print-then-cut image.
     pub fn flatten_selection(&mut self) {
+        if self.pen_resumed.is_some() && !self.commit_live_pen_draft() {
+            return;
+        }
+        if self.selected_shapes.is_empty() {
+            return;
+        }
         let ids = self.selected_shapes.clone();
         self.select_added(Command::Production(ProductionCommand::Flatten { ids }));
         self.retain_valid_selection();
@@ -73,6 +85,9 @@ impl StencilApp {
     /// Object › Clipping Mask › Make: the topmost selected shape clips every other selected
     /// shape (each keeps its own copy of the mask, so Release gives each back with its mask).
     pub fn make_clipping_mask(&mut self) {
+        if self.pen_resumed.is_some() && !self.commit_live_pen_draft() {
+            return;
+        }
         if self.selected_shapes.len() < 2 {
             self.status = "select the shapes and the mask above them".to_string();
             return;
@@ -127,6 +142,9 @@ impl StencilApp {
     /// Object › Combine (live): the selection as one shape that keeps its members, so the
     /// operation can be changed or undone later (Uncombine).
     pub fn live_combine(&mut self, operation: stencilcraft_doc::CombineOp) {
+        if self.pen_resumed.is_some() && !self.commit_live_pen_draft() {
+            return;
+        }
         if self.selected_shapes.len() < 2 {
             self.status = "select two or more shapes to combine".to_string();
             return;
@@ -152,6 +170,9 @@ impl StencilApp {
 
     /// Object › Clipping Mask › Release.
     pub fn release_clipping_mask(&mut self) {
+        if self.pen_resumed.is_some() && !self.commit_live_pen_draft() {
+            return;
+        }
         let Some(id) = self.selected_shapes.first().copied() else {
             return;
         };

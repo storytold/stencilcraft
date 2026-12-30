@@ -340,15 +340,28 @@ impl StencilApp {
     }
 
     pub(crate) fn web_download_document(&mut self, copy_suffix: bool) {
+        let copy_doc = if copy_suffix {
+            match self.try_document_with_live_pen_draft() {
+                Ok(doc) => Some(doc),
+                Err(error) => {
+                    self.status = error;
+                    return;
+                }
+            }
+        } else {
+            if self.has_unsaved_pen_draft() && !self.commit_live_pen_draft() {
+                return;
+            }
+            None
+        };
         let suffix = if copy_suffix { " copy" } else { "" };
         let name = format!(
             "{}{suffix}.{}",
             self.doc_title,
             stencilcraft_doc::FORMAT_EXTENSION
         );
-        self.status = match self
-            .engine
-            .doc
+        let doc = copy_doc.as_ref().unwrap_or(&self.engine.doc);
+        self.status = match doc
             .save_json()
             .map_err(|error| error.to_string())
              .and_then(|text| {
@@ -375,9 +388,10 @@ impl StencilApp {
 
     /// Keep the cut-export and artwork-only SVG commands distinct, as on desktop.
     pub(crate) fn web_export_svg(&mut self) {
-        let bytes =
-            stencilcraft_import::write_document(&self.engine.doc, "svg", file_menu::EXPORT_DPI)
-                .map_err(|error| error.to_string());
+        let bytes = self.try_document_with_live_pen_draft().and_then(|doc| {
+            stencilcraft_import::write_document(&doc, "svg", file_menu::EXPORT_DPI)
+                .map_err(|error| error.to_string())
+        });
         self.web_download_export("export.svg", bytes);
     }
 

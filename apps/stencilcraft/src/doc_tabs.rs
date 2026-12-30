@@ -43,6 +43,7 @@ pub struct DocSlot {
     view: stencilcraft_ui_egui::View,
     view_initialized: bool,
     last_board: Option<(f64, f64)>,
+    pen_manual: crate::PenManualHistory,
 }
 
 /// One tab: its id, and its document unless it is the live one.
@@ -97,6 +98,8 @@ impl StencilApp {
             && self.engine.doc == self.saved_document
             && self.engine.doc.shapes().next().is_none()
             && self.engine.doc.images.is_empty()
+            && self.pen_resumed.is_none()
+            && self.pen_draft.as_ref().is_none_or(|d| d.knots.len() < 2)
     }
 
     /// Whether the live document has unsaved changes.
@@ -125,19 +128,49 @@ impl StencilApp {
         active + background
     }
 
+    /// Whether closing, reverting, or quitting the active tab would discard unsaved work.
+    pub(crate) fn active_tab_has_unsaved_work(&self) -> bool {
+        self.is_modified() || self.has_unsaved_pen_draft()
+    }
+
+    /// How many open document tabs have unsaved work that Close All or Quit would discard.
+    pub(crate) fn unsaved_work_tab_count(&self) -> usize {
+        let active = usize::from(self.active_tab_has_unsaved_work());
+        let background = self
+            .tabs
+            .entries
+            .iter()
+            .filter(|e| {
+                e.slot
+                    .as_ref()
+                    .is_some_and(|s| s.engine.doc != s.saved_document)
+            })
+            .count();
+        active + background
+    }
+
+    /// Whether any open tab has unsaved work that Close All or Quit would discard.
+    pub(crate) fn any_tab_has_unsaved_work(&self) -> bool {
+        self.unsaved_work_tab_count() > 0
+    }
+
     /// Write recovery snapshots for all modified open documents (defense-in-depth on exit).
     pub fn flush_all_recovery_snapshots(&mut self) {
         let Some(recovery) = self.stores.recovery.as_ref() else {
             return;
         };
-        if self.is_modified() {
-            let _ = recovery.snapshot(&self.recovery_key(self.tabs.active), &self.engine.doc);
+        if let Some(doc) = self.recovery_snapshot_doc() {
+            let _ = recovery.snapshot(&self.recovery_key(self.tabs.active), &doc);
+        } else {
+            let _ = recovery.discard(&self.recovery_key(self.tabs.active));
         }
         for entry in &self.tabs.entries {
-            if let Some(slot) = &entry.slot
-                && slot.engine.doc != slot.saved_document
-            {
-                let _ = recovery.snapshot(&self.recovery_key(entry.id), &slot.engine.doc);
+            if let Some(slot) = &entry.slot {
+                if slot.engine.doc != slot.saved_document {
+                    let _ = recovery.snapshot(&self.recovery_key(entry.id), &slot.engine.doc);
+                } else {
+                    let _ = recovery.discard(&self.recovery_key(entry.id));
+                }
             }
         }
     }
@@ -157,7 +190,8 @@ impl StencilApp {
     pub(crate) fn end_live_drafts(&mut self) {
         self.text_session = None;
         self.distort = None;
-        self.pen_draft = None;
+        self.reset_pen_tool();
+        self.reset_pen_manual_history();
         self.click_draft = None;
         self.arc_draft = None;
         self.freehand_stroke = None;
@@ -184,18 +218,26 @@ impl StencilApp {
         self.clear_kerf_preview_state();
         self.gcode_preview_cache = Default::default();
         self.snap_lines.clear();
+        self.pending_revert = false;
+        self.pending_revert_target = None;
     }
 
     /// The live document moves into a slot; the fields hold a blank document after.
     fn take_live(&mut self) -> DocSlot {
+        let pen_manual = self.take_pen_manual_history();
         self.end_live_drafts();
-        // A modified document keeps a recovery snapshot while it waits in the background.
-        if self.is_modified()
-            && let Some(recovery) = &self.stores.recovery
-            && let Err(e) =
-                recovery.snapshot(&self.recovery_key(self.tabs.active), &self.engine.doc)
-        {
-            self.status = format!("autosave: {e}");
+        // A modified document keeps a recovery snapshot while it waits in the background;
+        // a clean tab discards any stale snapshot (e.g. from a rejected Pen draft).
+        if self.is_modified() {
+            if let Some(recovery) = &self.stores.recovery
+                && let Err(e) =
+                    recovery.snapshot(&self.recovery_key(self.tabs.active), &self.engine.doc)
+            {
+                self.status = format!("autosave: {e}");
+            }
+        } else {
+            self.stores.last_snapshot = None;
+            self.discard_own_snapshot();
         }
         let slot = DocSlot {
             engine: std::mem::take(&mut self.engine),
@@ -210,6 +252,7 @@ impl StencilApp {
             view: self.view,
             view_initialized: self.view_initialized,
             last_board: self.last_board,
+            pen_manual,
         };
         self.set_selection([]);
         self.last_selection.clear();
@@ -242,6 +285,7 @@ impl StencilApp {
     fn install(&mut self, slot: DocSlot) {
         self.end_live_drafts();
         self.engine = slot.engine;
+        self.restore_pen_manual_history(slot.pen_manual);
         self.saved_document = slot.saved_document;
         self.doc_title = slot.doc_title;
         self.open_path = slot.open_path;
@@ -271,6 +315,17 @@ impl StencilApp {
         if id == self.tabs.active {
             return;
         }
+        if !self
+            .tabs
+            .entries
+            .iter()
+            .any(|e| e.id == id && e.slot.is_some())
+        {
+            return;
+        }
+        if !self.commit_live_pen_draft() {
+            return;
+        }
         let Some(at) = self.tabs.entries.iter().position(|e| e.id == id) else {
             return;
         };
@@ -292,6 +347,9 @@ impl StencilApp {
     pub fn open_blank_tab(&mut self) -> bool {
         if self.tabs.entries.len() >= MAX_TABS {
             self.status = format!("at most {MAX_TABS} documents can be open; close one first");
+            return false;
+        }
+        if !self.commit_live_pen_draft() {
             return false;
         }
         let live = self.take_live();
@@ -319,6 +377,13 @@ impl StencilApp {
     /// New and Open land in the live tab when it is blank, else in a new one. `false` when
     /// no tab could be opened.
     pub fn tab_for_new_document(&mut self) -> bool {
+        if !self.tab_is_blank() && self.tabs.entries.len() >= MAX_TABS {
+            self.status = format!("at most {MAX_TABS} documents can be open; close one first");
+            return false;
+        }
+        if !self.commit_live_pen_draft() {
+            return false;
+        }
         self.tab_is_blank() || self.open_blank_tab()
     }
 
@@ -370,7 +435,7 @@ impl StencilApp {
     /// File › Close Tab (Ctrl+W) on tab `id`: asks first when it has unsaved changes.
     pub fn request_close_tab(&mut self, id: u64) {
         let modified = if id == self.tabs.active {
-            self.is_modified()
+            self.active_tab_has_unsaved_work()
         } else {
             self.tabs
                 .entries
@@ -391,10 +456,10 @@ impl StencilApp {
         let Some(at) = self.tabs.entries.iter().position(|e| e.id == id) else {
             return;
         };
-        if let Some(recovery) = &self.stores.recovery {
-            let _ = recovery.discard(&self.recovery_key(id));
-        }
         if self.tabs.entries.len() == 1 {
+            if let Some(recovery) = &self.stores.recovery {
+                let _ = recovery.discard(&self.recovery_key(id));
+            }
             self.end_live_drafts();
             self.engine = stencilcraft_engine::Engine::default();
             #[cfg(target_arch = "wasm32")]
@@ -410,6 +475,8 @@ impl StencilApp {
             return;
         }
         if id == self.tabs.active {
+            // The closing tab's draft is discarded, not committed.
+            self.reset_pen_tool();
             // Show the neighbour: the next tab, else the one before.
             let neighbour = self
                 .tabs
@@ -419,14 +486,21 @@ impl StencilApp {
                 .map(|e| e.id);
             if let Some(next) = neighbour {
                 self.switch_tab(next);
+                // A switch that did not happen keeps the closing tab in place.
+                if self.tabs.active == id {
+                    return;
+                }
             }
+        }
+        if let Some(recovery) = &self.stores.recovery {
+            let _ = recovery.discard(&self.recovery_key(id));
         }
         self.tabs.entries.retain(|e| e.id != id);
     }
 
     /// File › Close All: closes every open tab, asking once when any tab has unsaved changes.
     pub fn request_close_all_tabs(&mut self) {
-        if self.any_tab_modified() {
+        if self.any_tab_has_unsaved_work() {
             self.tabs.pending_close_all = true;
         } else {
             self.close_all_tabs();
@@ -574,7 +648,7 @@ impl StencilApp {
         if !self.tabs.pending_close_all {
             return;
         }
-        let dirty_count = self.modified_tab_count();
+        let dirty_count = self.unsaved_work_tab_count();
         let mut open = true;
         let shown = Dialog::new("Discard unsaved changes?")
             .id_salt("discard-before-close-all")
@@ -606,7 +680,7 @@ impl StencilApp {
         if !self.pending_quit {
             return;
         }
-        let dirty_count = self.modified_tab_count();
+        let dirty_count = self.unsaved_work_tab_count();
         let mut open = true;
         let shown = Dialog::new("Discard unsaved changes?")
             .id_salt("discard-before-quit")

@@ -81,7 +81,7 @@ impl StencilApp {
     /// Snapshot the document when it has unsaved changes and the last snapshot is old enough.
     /// When the document returns to its saved state (e.g. via Undo), discard any stale snapshot.
     pub fn autosave_tick(&mut self) {
-        if self.engine.doc == self.saved_document {
+        if !self.is_modified() && !self.has_unsaved_pen_draft() {
             if self.stores.last_snapshot.take().is_some() {
                 self.discard_own_snapshot();
             }
@@ -95,9 +95,9 @@ impl StencilApp {
             return;
         }
         self.stores.last_snapshot = Some(std::time::Instant::now());
-        if let Some(recovery) = &self.stores.recovery
-            && let Err(e) =
-                recovery.snapshot(&self.recovery_key(self.tabs.active), &self.engine.doc)
+        if let Some(doc) = self.recovery_snapshot_doc()
+            && let Some(recovery) = &self.stores.recovery
+            && let Err(e) = recovery.snapshot(&self.recovery_key(self.tabs.active), &doc)
         {
             self.status = format!("autosave: {e}");
         }
@@ -199,6 +199,13 @@ impl StencilApp {
             self.status = "name the design first".to_string();
             return;
         }
+        let doc = match self.try_document_with_live_pen_draft() {
+            Ok(doc) => doc,
+            Err(e) => {
+                self.status = e;
+                return;
+            }
+        };
         let rel = if self.stores.folder.is_empty() {
             format!("{name}.{}", stencilcraft_doc::FORMAT_EXTENSION)
         } else {
@@ -208,11 +215,7 @@ impl StencilApp {
                 stencilcraft_doc::FORMAT_EXTENSION
             )
         };
-        let saved = self
-            .stores
-            .library
-            .as_ref()
-            .map(|l| l.save(&rel, &self.engine.doc));
+        let saved = self.stores.library.as_ref().map(|l| l.save(&rel, &doc));
         self.status = match saved {
             Some(Ok(())) => format!("saved {rel} to the library"),
             Some(Err(e)) => e.to_string(),
@@ -224,8 +227,15 @@ impl StencilApp {
     /// Cut marks on, the alignment sheet (registration marks, fills and line colours, at
     /// 100 %); otherwise the page as a PDF.
     pub fn print_via_pdf(&mut self) {
+        let doc = match self.try_document_with_live_pen_draft() {
+            Ok(doc) => doc,
+            Err(e) => {
+                self.status = format!("print: {e}");
+                return;
+            }
+        };
         let (bytes, name) = if self.prefs.print_cut_marks {
-            match self.print_sheet_svg() {
+            match self.print_sheet_svg_for_doc(&doc) {
                 Ok(svg) => (svg.into_bytes(), "stencilcraft-print-and-cut.svg"),
                 Err(e) => {
                     self.status = format!("print: {e}");
@@ -238,9 +248,7 @@ impl StencilApp {
             } else {
                 600.0
             };
-            match stencilcraft_import::write_document(&self.engine.doc, "pdf", dpi)
-                .map_err(|e| e.to_string())
-            {
+            match stencilcraft_import::write_document(&doc, "pdf", dpi).map_err(|e| e.to_string()) {
                 Ok(bytes) => (bytes, "stencilcraft-print.pdf"),
                 Err(e) => {
                     self.status = format!("print: {e}");

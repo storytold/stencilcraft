@@ -20,7 +20,16 @@ pub fn network_address(device: &str) -> Result<Option<&str>, MachineError> {
         .unwrap_or(rest)
         .trim_end_matches('/');
     let complete = address.rsplit_once(':').is_some_and(|(host, port)| {
-        !host.is_empty() && port.parse::<u16>().is_ok_and(|port| port != 0)
+        // A slash, or a colon outside an IPv6 address, is left over from another scheme, such
+        // as `http://` or a doubled `tcp:`.
+        let scheme_free = !host.contains('/')
+            && (!host.contains(':')
+                || (host.starts_with('[') && host.ends_with(']'))
+                || host
+                    .split('%')
+                    .next()
+                    .is_some_and(|ip| ip.parse::<std::net::Ipv6Addr>().is_ok()));
+        !host.is_empty() && scheme_free && port.parse::<u16>().is_ok_and(|port| port != 0)
     });
     if !complete {
         return Err(MachineError::Config(format!(
@@ -64,6 +73,19 @@ mod tests {
                 .eq(BUILTIN_MACHINES_TOML.lines()),
             "refresh machines.toml from the pinned craft-machine catalog"
         );
+    }
+
+    #[test]
+    fn a_second_scheme_is_refused_and_ipv6_is_kept() {
+        for device in [
+            "tcp:tcp:192.168.1.20:9100",
+            "tcp://http://192.168.1.20:9100",
+        ] {
+            assert!(network_address(device).is_err(), "{device}");
+        }
+        for device in ["tcp://[::1]:9100", "tcp:fe80::1%eth0:9100"] {
+            assert!(matches!(network_address(device), Ok(Some(_))), "{device}");
+        }
     }
 
     #[test]

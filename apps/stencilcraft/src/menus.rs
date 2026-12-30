@@ -1609,6 +1609,18 @@ fn send_mode(app: &StencilApp, label: &str, mode: crate::send_modes::SendMode) -
         .into()
 }
 
+fn send_mode_menu(app: &StencilApp) -> MenuEntry<A> {
+    sub(
+        "Send Mode",
+        vec![
+            send_mode(app, "Standard", crate::send_modes::SendMode::Standard),
+            send_mode(app, "By Line Color", crate::send_modes::SendMode::LineColor),
+            send_mode(app, "By Fill Color", crate::send_modes::SendMode::FillColor),
+            send_mode(app, "By Layer", crate::send_modes::SendMode::Layer),
+        ],
+    )
+}
+
 fn machine(app: &StencilApp) -> Vec<MenuEntry<A>> {
     let caps = crate::machine_catalog::caps(app.send.model);
     let direct = caps.is_some_and(crate::machine_catalog::direct);
@@ -1623,6 +1635,20 @@ fn machine(app: &StencilApp) -> Vec<MenuEntry<A>> {
             when("Dry Run (G-code)", A::DryRun, has_work),
             item("Export G-code for Laser…", A::ExportGcode).into(),
         ];
+        if app.network_machine() {
+            entries.extend([
+                SEP,
+                send_mode_menu(app),
+                item(
+                    "Test Cut",
+                    A::Machine(crate::machine_menu::MachineAction::TestCut),
+                )
+                .into(),
+                item("Cut", A::Machine(crate::machine_menu::MachineAction::Cut))
+                    .enabled(app.engine.doc.shape_count() > 0)
+                    .into(),
+            ]);
+        }
         if app.send.busy {
             entries.push(SEP);
             entries.push(when("Cancel", A::CancelSend, true));
@@ -1638,15 +1664,7 @@ fn machine(app: &StencilApp) -> Vec<MenuEntry<A>> {
             A::Machine(crate::machine_menu::MachineAction::Rescan),
         )
         .into(),
-        sub(
-            "Send Mode",
-            vec![
-                send_mode(app, "Standard", crate::send_modes::SendMode::Standard),
-                send_mode(app, "By Line Color", crate::send_modes::SendMode::LineColor),
-                send_mode(app, "By Fill Color", crate::send_modes::SendMode::FillColor),
-                send_mode(app, "By Layer", crate::send_modes::SendMode::Layer),
-            ],
-        ),
+        send_mode_menu(app),
         item("Tool Holders…", A::ShowSend).into(),
         item("Material Settings…", A::ShowSend).into(),
         item("Mat Preview", A::ToggleMatPreview)

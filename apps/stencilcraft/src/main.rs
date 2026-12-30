@@ -2400,6 +2400,50 @@ fn run_cut_rows(
     last
 }
 
+/// How far a run of jobs got, for the job queue.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Handover {
+    /// Rows handed to the driver, in order. Receipt may be unknown.
+    pub jobs: usize,
+    /// Sending the last row failed after handoff.
+    pub cut_off: bool,
+}
+
+/// Run `jobs` in order with `send`, noting each handoff to the driver in `handover`.
+/// `send` sets its flag before the first write, which may itself fail.
+pub(crate) fn run_jobs(
+    cancel: &std::sync::atomic::AtomicBool,
+    handover: &std::sync::Mutex<Handover>,
+    jobs: Vec<(
+        stencilcraft_doc::Document,
+        stencilcraft_engine::HardwareCommand,
+    )>,
+    mut send: impl FnMut(
+        &stencilcraft_doc::Document,
+        &stencilcraft_engine::HardwareCommand,
+        &mut bool,
+    ) -> Result<stencilcraft_engine::Effect, String>,
+) -> Result<stencilcraft_engine::Effect, String> {
+    let note = |change: &dyn Fn(&mut Handover)| {
+        change(&mut handover.lock().unwrap_or_else(|e| e.into_inner()));
+    };
+    note(&|h| *h = Handover::default());
+    run_cut_rows(
+        cancel,
+        jobs.into_iter().map(|(doc, command)| {
+            let mut handed_over = false;
+            let result = send(&doc, &command, &mut handed_over);
+            if result.is_ok() || handed_over {
+                note(&|h| {
+                    h.jobs += 1;
+                    h.cut_off = result.is_err();
+                });
+            }
+            result
+        }),
+    )
+}
+
 #[derive(Debug, Clone)]
 pub struct SendTab {
     /// The firmware version the cutter reported on the last send (Silhouette's machine card).
@@ -2447,6 +2491,11 @@ pub struct SendTab {
     pub queue: Vec<send_modes::QueuedJob>,
     /// How many times Add to Queue adds the current design.
     pub queue_repeat: u8,
+    /// A retry waiting for the user to confirm the saved USB addresses.
+    pub queue_confirmation: Option<Vec<send_modes::QueuedJob>>,
+    /// The queue as it went out, until the send reports how far it got.
+    pub queue_sent: Option<Vec<send_modes::QueuedJob>>,
+    pub handover: std::sync::Arc<std::sync::Mutex<Handover>>,
     /// Send cut goes to every recognised USB cutter, one after another (Silhouette
     /// Business's multiple cutters).
     pub all_cutters: bool,
@@ -2490,6 +2539,9 @@ impl Default for SendTab {
             track_enhancing: false,
             queue: Vec::new(),
             queue_repeat: 1,
+            queue_confirmation: None,
+            queue_sent: None,
+            handover: Default::default(),
             all_cutters: false,
         }
     }
@@ -5052,6 +5104,7 @@ impl StencilApp {
             || self.tabs.pending_close_all
             || self.pending_quit
             || self.pending_revert
+            || self.send.queue_confirmation.is_some()
             || self.spelling.is_some()
             || self.about_open
             || self.file_info_open
@@ -5868,6 +5921,11 @@ impl StencilApp {
         menus::build_web(self)
     }
 
+    fn leave_send(&mut self) {
+        self.send.queue_confirmation = None;
+        self.send_mode = false;
+    }
+
     pub fn handle_menu_action(&mut self, action: TopMenuAction) {
         #[cfg(target_arch = "wasm32")]
         if !web::action_available(action) {
@@ -6260,7 +6318,7 @@ impl StencilApp {
                     .collect();
                 self.set_selection(same);
             }
-            TopMenuAction::ShowDesign => self.send_mode = false,
+            TopMenuAction::ShowDesign => self.leave_send(),
             TopMenuAction::ShowSend => {
                 self.show_send();
             }
@@ -6902,8 +6960,8 @@ impl StencilApp {
         if send_mode && !self.send_mode {
             self.commit_pending_options_bar_kerf();
             self.show_send();
-        } else {
-            self.send_mode = send_mode;
+        } else if !send_mode && self.send_mode {
+            self.leave_send();
         }
         (
             self.panels.polygon_sides,
@@ -7131,7 +7189,7 @@ impl StencilApp {
                             .show(ui)
                             .clicked()
                         {
-                            self.send_mode = false;
+                            self.leave_send();
                         }
                     } else {
                         self.inspector(ui);
@@ -7485,6 +7543,7 @@ impl StencilApp {
     }
 
     /// Run cut jobs one after another in the background (a by-colour send has one per row).
+    /// False when nothing was started.
     pub fn start_hardware_jobs(
         &mut self,
         jobs: Vec<(
@@ -7492,9 +7551,9 @@ impl StencilApp {
             stencilcraft_engine::HardwareCommand,
         )>,
         wake: craft_host::Wake,
-    ) {
+    ) -> bool {
         if self.send.busy || jobs.is_empty() {
-            return;
+            return false;
         }
         if jobs
             .iter()
@@ -7503,22 +7562,20 @@ impl StencilApp {
             self.send.summary = Some(vec![i18n::t(
                 "The selected machine has no direct connection for this job.",
             )]);
-            return;
+            return false;
         }
         self.send.busy = true;
         let result = self.send.hardware_result.clone();
         let cancel = std::sync::Arc::clone(&self.send.cancel);
         cancel.store(false, std::sync::atomic::Ordering::SeqCst);
+        let handover = std::sync::Arc::clone(&self.send.handover);
         let spawned = std::thread::Builder::new()
             .name("cutter-jobs".into())
             .spawn(move || {
-                let outcome = run_cut_rows(
-                    &cancel,
-                    jobs.into_iter().map(|(doc, command)| {
-                        stencilcraft_engine::hardware::run_cancellable(&doc, &command, &cancel)
-                            .map_err(|e| e.to_string())
-                    }),
-                );
+                let outcome = run_jobs(&cancel, &handover, jobs, |doc, command, handed_over| {
+                    stencilcraft_engine::hardware::run_tracked(doc, command, &cancel, handed_over)
+                        .map_err(|e| e.to_string())
+                });
                 if let Ok(mut slot) = result.lock() {
                     *slot = Some(outcome);
                 }
@@ -7527,7 +7584,9 @@ impl StencilApp {
         if let Err(error) = spawned {
             self.send.busy = false;
             self.send.summary = Some(vec![error.to_string()]);
+            return false;
         }
+        true
     }
 
     /// Run a hardware command on `doc` in the background (the test cut sends its own design).
@@ -7666,6 +7725,10 @@ impl StencilApp {
                 }
                 Err(error) => self.send.summary = Some(vec![error]),
                 _ => {}
+            }
+            let left = self.settle_queue();
+            if !left.is_empty() {
+                self.send.summary.get_or_insert_default().extend(left);
             }
         }
         if self.send.busy {
@@ -10494,6 +10557,8 @@ impl eframe::App for StencilApp {
         }
         self.quit_question(ui);
         self.revert_question(ui);
+        // Keep the modal visible independently of the active dock tab.
+        self.confirm_queue_usb(ui);
         self.new_document_dialog(ui);
         self.spelling_dialog(ui);
         self.custom_dictionary_dialog(ui);

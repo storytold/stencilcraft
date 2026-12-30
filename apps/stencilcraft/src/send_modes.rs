@@ -164,6 +164,91 @@ pub struct QueuedJob {
     pub name: String,
     pub jobs: Vec<(Document, stencilcraft_engine::HardwareCommand)>,
     pub repeat: u8,
+    /// Left over from a send that stopped: its commands already name their cutters.
+    pub addressed: bool,
+    /// Position of the first remaining job in the original design, even after repeated splits.
+    row_offset: usize,
+    copy_offset: usize,
+}
+
+/// A USB bus address can be reused by another cutter of the same model.
+fn usb_targets(entry: &QueuedJob) -> impl Iterator<Item = (&str, &str)> {
+    entry.jobs.iter().filter_map(|(_, command)| match command {
+        stencilcraft_engine::HardwareCommand::Cut {
+            location,
+            model,
+            bluetooth: None,
+            ..
+        } if !location.starts_with("tcp:") => Some((location.as_str(), model.as_str())),
+        _ => None,
+    })
+}
+
+/// The cutter the jobs of `entry` name, for the uncertain-handoff notice: the saved model and
+/// location, or whichever of the two the commands carry.
+fn destination_of(entry: &QueuedJob) -> Option<String> {
+    let (_, command) = entry.jobs.first()?;
+    match command {
+        stencilcraft_engine::HardwareCommand::Cut {
+            location, model, ..
+        } => {
+            let location = location.trim();
+            let model = model.trim();
+            match (location.is_empty(), model.is_empty()) {
+                (false, false) => Some(format!("{model} at {location}")),
+                (true, false) => Some(model.to_owned()),
+                (false, true) => Some(location.to_owned()),
+                (true, true) => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Every job of `queue` in order, each entry repeated as asked.
+pub fn queued_jobs(queue: &[QueuedJob]) -> Vec<(Document, stencilcraft_engine::HardwareCommand)> {
+    queue
+        .iter()
+        .flat_map(|q| (0..q.repeat).flat_map(move |_| q.jobs.iter().cloned()))
+        .collect()
+}
+
+/// What is left of `queue` once its first `sent` jobs are gone.
+fn unsent(queue: Vec<QueuedJob>, mut sent: usize) -> Vec<QueuedJob> {
+    let mut left = Vec::new();
+    for entry in queue {
+        let rows = entry.jobs.len();
+        let total = rows * usize::from(entry.repeat);
+        if sent == 0 {
+            left.push(entry);
+        } else if sent >= total {
+            sent -= total;
+        } else {
+            let (copies, row) = (sent / rows, sent % rows);
+            sent = 0;
+            let mut whole = entry
+                .repeat
+                .saturating_sub(u8::try_from(copies).unwrap_or(u8::MAX));
+            if row > 0 {
+                left.push(QueuedJob {
+                    jobs: entry.jobs.iter().skip(row).cloned().collect(),
+                    repeat: 1,
+                    row_offset: entry.row_offset + row,
+                    copy_offset: entry.copy_offset + copies,
+                    ..entry.clone()
+                });
+                whole = whole.saturating_sub(1);
+            }
+            if whole > 0 {
+                left.push(QueuedJob {
+                    repeat: whole,
+                    copy_offset: entry.copy_offset + copies + usize::from(row > 0),
+                    ..entry
+                });
+            }
+        }
+    }
+    left
 }
 
 impl StencilApp {
@@ -287,6 +372,18 @@ impl StencilApp {
             self.status = format!("the queue holds at most {MAX_QUEUE} jobs");
             return;
         }
+        let jobs = self.chosen_jobs(true);
+        if jobs.is_empty() {
+            self.status = crate::i18n::t("Nothing to cut: no row is on.");
+            return;
+        }
+        // A badly written network address would only fail once the queue was sent and gone.
+        if let Some((_, stencilcraft_engine::HardwareCommand::Cut { location, .. })) = jobs.first()
+            && let Err(error) = stencilcraft_machine::network_address(location)
+        {
+            self.status = error.to_string();
+            return;
+        }
         let name =
             crate::doc_tabs::tab_name(self.open_path.as_deref(), &self.engine.doc.meta.title);
         self.send.queue.push(QueuedJob {
@@ -295,54 +392,213 @@ impl StencilApp {
             } else {
                 name
             },
-            jobs: self.send_jobs(true),
+            jobs,
             repeat: times.clamp(1, 99),
+            addressed: false,
+            row_offset: 0,
+            copy_offset: 0,
         });
         self.status = format!("{} in the queue", self.send.queue.len());
     }
 
+    /// Whether Send to all cutters copies a job to every recognised USB cutter.
+    fn copies_to_all_cutters(&self) -> bool {
+        self.send.all_cutters
+            && self.send.connection_mode == MakeConnection::Usb
+            && self.send.devices.len() >= 2
+    }
+
+    /// `command` for the recognised cutter at `index`. A network job keeps its own address and
+    /// goes out once, with the first.
+    fn for_cutter(
+        &self,
+        index: usize,
+        command: &stencilcraft_engine::HardwareCommand,
+    ) -> Option<stencilcraft_engine::HardwareCommand> {
+        let (location, model, _) = self.send.devices.get(index)?;
+        let mut command = command.clone();
+        if let stencilcraft_engine::HardwareCommand::Cut {
+            location: at,
+            model: m,
+            ..
+        } = &mut command
+        {
+            if at.starts_with("tcp:") {
+                return (index == 0).then_some(command);
+            }
+            at.clone_from(location);
+            m.clone_from(model);
+        }
+        Some(command)
+    }
+
     /// `jobs` for every recognised USB cutter when Send to all cutters is on (each with its own
-    /// location and model), else unchanged.
+    /// location and model), else unchanged. A queued network job keeps its own address.
     pub fn for_all_cutters(
         &self,
         jobs: Vec<(Document, stencilcraft_engine::HardwareCommand)>,
     ) -> Vec<(Document, stencilcraft_engine::HardwareCommand)> {
-        if !self.send.all_cutters
-            || self.send.connection_mode != MakeConnection::Usb
-            || self.send.devices.len() < 2
-        {
+        if !self.copies_to_all_cutters() {
             return jobs;
         }
         let mut out = Vec::new();
-        for (location, model, _) in &self.send.devices {
-            for (doc, command) in &jobs {
-                let mut command = command.clone();
-                if let stencilcraft_engine::HardwareCommand::Cut {
-                    location: at,
-                    model: m,
-                    ..
-                } = &mut command
-                {
-                    at.clone_from(location);
-                    m.clone_from(model);
-                }
-                out.push((doc.clone(), command));
-            }
+        for index in 0..self.send.devices.len() {
+            out.extend(jobs.iter().filter_map(|(doc, command)| {
+                Some((doc.clone(), self.for_cutter(index, command)?))
+            }));
         }
         out
     }
 
+    /// The queue as it goes out: what an earlier send left over first, then the rest, copied to
+    /// every cutter when Send to all cutters is on.
+    pub fn queue_plan(&self) -> Vec<QueuedJob> {
+        let (mut plan, fresh): (Vec<_>, Vec<_>) =
+            self.send.queue.iter().cloned().partition(|q| q.addressed);
+        if !self.copies_to_all_cutters() {
+            plan.extend(fresh);
+            return plan;
+        }
+        for index in 0..self.send.devices.len() {
+            for entry in &fresh {
+                let jobs: Vec<_> = entry
+                    .jobs
+                    .iter()
+                    .filter_map(|(doc, command)| {
+                        Some((doc.clone(), self.for_cutter(index, command)?))
+                    })
+                    .collect();
+                if !jobs.is_empty() {
+                    plan.push(QueuedJob {
+                        name: entry.name.clone(),
+                        jobs,
+                        repeat: entry.repeat,
+                        addressed: true,
+                        row_offset: entry.row_offset,
+                        copy_offset: entry.copy_offset,
+                    });
+                }
+            }
+        }
+        plan
+    }
+
     /// Every queued job in order, each repeated as asked.
     pub fn queue_jobs(&self) -> Vec<(Document, stencilcraft_engine::HardwareCommand)> {
-        self.send
+        queued_jobs(&self.send.queue)
+    }
+
+    /// Send the queue. It stays as it is until the send reports how far it got.
+    fn send_queue(&mut self, wake: craft_host::Wake) {
+        let plan = self.queue_plan();
+        // Look at the saved entries, before fresh jobs get their first USB address.
+        if self
+            .send
             .queue
             .iter()
-            .flat_map(|q| (0..q.repeat).flat_map(move |_| q.jobs.iter().cloned()))
-            .collect()
+            .any(|q| q.addressed && usb_targets(q).next().is_some())
+        {
+            self.send.queue_confirmation = Some(plan);
+        } else {
+            self.start_queue(plan, wake);
+        }
+    }
+
+    fn start_queue(&mut self, plan: Vec<QueuedJob>, wake: craft_host::Wake) {
+        if self.start_hardware_jobs(queued_jobs(&plan), wake) {
+            self.send.queue_sent = Some(plan);
+        }
+    }
+
+    /// Confirm only this attempt, with the exact destinations that will be used.
+    pub(crate) fn confirm_queue_usb(&mut self, ui: &mut egui::Ui) {
+        use crate::i18n;
+        use craft_ui::dialog::Dialog;
+        use craft_ui::sections::{DialogRole, FooterButton};
+
+        let Some(plan) = &self.send.queue_confirmation else {
+            return;
+        };
+        let mut open = true;
+        let shown = Dialog::new(i18n::t("Check USB cutters before retrying"))
+            .id_salt("confirm-queue-usb")
+            .opened(Bind::bound(&mut open))
+            .buttons([
+                FooterButton::new(i18n::t("Confirm and send queue"), DialogRole::Destructive),
+                FooterButton::new(i18n::t("Cancel"), DialogRole::Cancel),
+            ])
+            .show(ui, |ui, _| {
+                let _ = Text::new(i18n::t(
+                    "A different cutter can take the same USB address after reconnecting. Check each cutter before sending the remaining jobs.",
+                )).show(ui);
+                let targets: std::collections::BTreeSet<_> = plan.iter().flat_map(usb_targets).collect();
+                for (location, model) in targets {
+                    let _ = Text::new(format!("{location} — {model}")).show(ui);
+                }
+            });
+        if shown.output.picked == Some(0) {
+            if let Some(plan) = self.send.queue_confirmation.take() {
+                self.start_queue(plan, crate::framework::root_wake(ui.ctx()));
+            }
+        } else if !open || shown.output.closed.is_some() {
+            self.send.queue_confirmation = None;
+        }
+    }
+
+    /// Keep the rows that never reached the driver, and say what is left.
+    pub(crate) fn settle_queue(&mut self) -> Vec<String> {
+        let Some(plan) = self.send.queue_sent.take() else {
+            return Vec::new();
+        };
+        let handover = *self.send.handover.lock().unwrap_or_else(|e| e.into_inner());
+        let mut lines = Vec::new();
+        if handover.cut_off {
+            let mut before = handover.jobs.saturating_sub(1);
+            for entry in &plan {
+                let rows = entry.jobs.len();
+                let total = rows * usize::from(entry.repeat);
+                if before < total {
+                    let destination =
+                        destination_of(entry).unwrap_or_else(|| "the selected cutter".to_string());
+                    lines.push(crate::i18n::fill(
+                        "Sending stopped at row {row} of copy {copy} of {name}, bound for {destination}. That row was removed from the queue. Check that cutter before adding it again.",
+                        &[("name", &entry.name), ("row", &(entry.row_offset + before % rows + 1).to_string()), ("copy", &(entry.copy_offset + before / rows + 1).to_string()), ("destination", &destination)],
+                    ));
+                    break;
+                }
+                before -= total;
+            }
+        }
+        // A USB address can change hands even if opening the first cutter failed.
+        self.send.queue = unsent(plan, handover.jobs);
+        for entry in &mut self.send.queue {
+            entry.addressed = true;
+        }
+        let waiting: usize = self
+            .send
+            .queue
+            .iter()
+            .map(|entry| entry.jobs.len() * usize::from(entry.repeat))
+            .sum();
+        if waiting > 0 {
+            lines.push(crate::i18n::fill(
+                "Unsent rows and copies still in the queue: {count}",
+                &[("count", &waiting.to_string())],
+            ));
+        }
+        self.status = if lines.is_empty() {
+            crate::i18n::t("No jobs left in the queue.")
+        } else {
+            lines.join(" ")
+        };
+        lines
     }
 
     /// The Send tab's job queue: add the open design, see and remove queued ones, send all.
     pub fn send_queue_ui(&mut self, ui: &mut egui::Ui) {
+        if self.send.queue_confirmation.is_some() {
+            return;
+        }
         Divider::horizontal().show(ui);
         let _ = Text::new("Job queue").role(TypeRole::Label).show(ui);
         let numbers = self.locale_numbers.clone();
@@ -394,10 +650,18 @@ impl StencilApp {
                 .show(ui)
                 .clicked()
             {
-                if self.cutter_chosen() {
-                    let jobs = self.for_all_cutters(self.queue_jobs());
-                    self.send.queue.clear();
-                    self.start_hardware_jobs(jobs, crate::framework::root_wake(ui.ctx()));
+                // Queued network jobs carry their address, whatever model is chosen now.
+                let networked = !self.send.queue.is_empty()
+                    && self.send.queue.iter().flat_map(|q| &q.jobs).all(|(_, c)| {
+                        matches!(c, stencilcraft_engine::HardwareCommand::Cut { location, .. }
+                            if location.starts_with("tcp:"))
+                    });
+                if networked || self.cutter_chosen() {
+                    self.send_queue(crate::framework::root_wake(ui.ctx()));
+                } else if self.network_machine() {
+                    self.status = crate::i18n::t(
+                        "choose the queued cutter's model and the cutter in the Send tab first",
+                    );
                 } else {
                     self.status = "choose a cutter in the Send tab first".to_string();
                 }
@@ -623,6 +887,20 @@ impl StencilApp {
             .count()
     }
 
+    /// Bring the rows up to date with the document, for an action that runs before the Send
+    /// tab has drawn them.
+    pub(crate) fn refresh_send_rows(&mut self) {
+        if self.send.mode != SendMode::Standard {
+            let defaults = (
+                self.send.draw,
+                self.send.pressure_override,
+                self.send.speed_override,
+                self.send.passes,
+            );
+            self.send.rows = rows_for(&self.engine.doc, self.send.mode, &self.send.rows, defaults);
+        }
+    }
+
     /// Write the Send tab's job as plot data: the byte stream the chosen cutter would
     /// receive, for a plotter that cuts from a storage device. Uses the same encoder and
     /// limits as sending and touches no hardware. A job with a row per colour or layer
@@ -636,15 +914,7 @@ impl StencilApp {
             )]);
             return;
         };
-        if self.send.mode != SendMode::Standard {
-            let defaults = (
-                self.send.draw,
-                self.send.pressure_override,
-                self.send.speed_override,
-                self.send.passes,
-            );
-            self.send.rows = rows_for(&self.engine.doc, self.send.mode, &self.send.rows, defaults);
-        }
+        self.refresh_send_rows();
         // Use the same border and device options as the visible Send controls.
         let mut base = if !crate::machine_catalog::direct(caps)
             && crate::send_network::network_capable(caps)
@@ -730,6 +1000,157 @@ impl StencilApp {
 mod tests {
     use super::*;
     use stencilcraft_engine::Command;
+
+    #[cfg(all(
+        feature = "usb",
+        not(any(target_os = "freebsd", target_arch = "wasm32"))
+    ))]
+    #[test]
+    fn retrying_an_interrupted_queue_requires_confirming_the_saved_usb_addresses() {
+        use crate::ui_e2e::{click, has_label_containing, settle};
+
+        for handed in [1, 0] {
+            let mut app = StencilApp::new(None);
+            app.send.model = "cameo-4";
+            app.send.device = "1-1".into();
+            app.send.devices = vec![
+                ("1-1".into(), "cameo-4".into(), "Cameo 4".into()),
+                // Unknown model keeps even the confirmed plan away from the hardware worker.
+                ("1-2".into(), "unsupported".into(), "Test cutter".into()),
+            ];
+            app.send.all_cutters = true;
+            app.engine.doc.meta.title = "Star".into();
+            app.queue_current(2);
+            let entry = &mut app.send.queue[0];
+            entry.jobs.push(entry.jobs[0].clone());
+            app.send.queue_sent = Some(app.queue_plan());
+            *app.send.handover.lock().unwrap() = crate::Handover {
+                jobs: handed,
+                cut_off: handed > 0,
+            };
+            let report = app.settle_queue().join(" ");
+            // A new scan must not silently retarget the remaining copies.
+            app.send.devices[1].0 = "1-3".into();
+            assert_eq!(app.queue_jobs().len(), 8 - handed);
+
+            let mut h = egui_kittest::Harness::builder()
+                .with_size([720.0, 800.0])
+                .with_context_setup(|ctx| crate::framework::install_headless(ctx).expect("runtime"))
+                .build_ui_state(
+                    |ui, app: &mut StencilApp| {
+                        if app.send.queue_confirmation.is_none() {
+                            app.send_queue_ui(ui);
+                        }
+                        app.confirm_queue_usb(ui);
+                    },
+                    app,
+                );
+            settle(&mut h);
+            click(&mut h, "Send Queue");
+            assert!(has_label_containing(&h, "1-1"));
+            assert!(has_label_containing(&h, "1-2"));
+            assert!(!has_label_containing(&h, "1-3"));
+            assert!(h.state().send.summary.is_none());
+            click(&mut h, "Cancel");
+            assert_eq!(h.state().queue_jobs().len(), 8 - handed);
+            assert!(h.state().send.summary.is_none());
+            click(&mut h, "Send Queue");
+            click(&mut h, "Confirm and send queue");
+            assert!(
+                h.state().send.summary.is_some(),
+                "only now was the unsupported plan attempted"
+            );
+            assert!(!h.state().send.busy);
+            assert_eq!(h.state().queue_jobs().len(), 8 - handed);
+            if handed > 0 {
+                assert!(report.contains("row 1 of copy 1 of Star"));
+            }
+            assert!(report.contains(&format!("still in the queue: {}", 8 - handed)));
+        }
+    }
+
+    #[test]
+    fn retries_report_original_positions_and_clear_the_pending_count() {
+        let mut app = StencilApp::new(None);
+        app.engine.doc.meta.title = "Star".into();
+        app.queue_current(2);
+        let entry = &mut app.send.queue[0];
+        entry.jobs.push(entry.jobs[0].clone());
+        entry.jobs.push(entry.jobs[0].clone());
+
+        for (row, copy) in [(1, 1), (2, 1), (3, 1), (1, 2)] {
+            app.send.queue_sent = Some(app.queue_plan());
+            *app.send.handover.lock().unwrap() = crate::Handover {
+                jobs: 1,
+                cut_off: true,
+            };
+            let report = app.settle_queue().join(" ");
+            assert!(
+                report.contains(&format!("row {row} of copy {copy} of Star")),
+                "{report}"
+            );
+        }
+        assert!(app.status.contains("still in the queue: 2"));
+
+        app.send.queue_sent = Some(app.queue_plan());
+        *app.send.handover.lock().unwrap() = crate::Handover {
+            jobs: 2,
+            cut_off: false,
+        };
+        assert!(app.settle_queue().is_empty());
+        assert!(app.send.queue.is_empty());
+        assert_eq!(app.status, crate::i18n::t("No jobs left in the queue."));
+
+        app.status = "Cutter status".into();
+        assert!(app.settle_queue().is_empty());
+        assert_eq!(app.status, "Cutter status");
+    }
+
+    #[test]
+    fn the_stopped_row_notice_names_the_cutter_the_row_was_bound_for() {
+        // Two identical cutters: the notice must say which one may hold the interrupted row.
+        for (handed, expected, other) in [(1, "1-1", "1-2"), (2, "1-2", "1-1")] {
+            let mut app = StencilApp::new(None);
+            app.send.model = "cameo-4";
+            app.send.device = "1-1".into();
+            app.send.devices = vec![
+                ("1-1".into(), "cameo-4".into(), "Cameo 4".into()),
+                ("1-2".into(), "cameo-4".into(), "Cameo 4".into()),
+            ];
+            app.send.all_cutters = true;
+            app.engine.doc.meta.title = "Star".into();
+            app.queue_current(1);
+            app.send.queue_sent = Some(app.queue_plan());
+            *app.send.handover.lock().unwrap() = crate::Handover {
+                jobs: handed,
+                cut_off: true,
+            };
+            let report = app.settle_queue().join(" ");
+            assert!(report.contains("row 1 of copy 1 of Star"), "{report}");
+            assert!(
+                report.contains(&format!("cameo-4 at {expected}")),
+                "{report}"
+            );
+            assert!(!report.contains(other), "{report}");
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn show_design_dismisses_the_confirmation_and_keeps_the_queue() {
+        let mut app = StencilApp::new(None);
+        app.send_mode = true;
+        app.queue_current(2);
+        app.send.queue_confirmation = Some(app.queue_plan());
+        assert!(app.modal_open());
+
+        app.handle_menu_action(crate::TopMenuAction::ShowDesign);
+
+        assert!(!app.send_mode);
+        assert!(app.send.queue_confirmation.is_none());
+        assert!(!app.modal_open());
+        assert_eq!(app.queue_jobs().len(), 2);
+    }
 
     #[test]
     fn grouped_speed_uses_the_plotter_limits() {

@@ -7485,6 +7485,7 @@ impl StencilApp {
     }
 
     /// Run cut jobs one after another in the background (a by-colour send has one per row).
+    /// False when nothing was started.
     pub fn start_hardware_jobs(
         &mut self,
         jobs: Vec<(
@@ -7492,9 +7493,15 @@ impl StencilApp {
             stencilcraft_engine::HardwareCommand,
         )>,
         wake: craft_host::Wake,
-    ) {
+    ) -> bool {
         if self.send.busy || jobs.is_empty() {
-            return;
+            return false;
+        }
+        if let Some(reason) = print_marks::marks_refusal(&jobs) {
+            // The status line too: the Send tab may be closed.
+            self.status = reason.clone();
+            self.send.summary = Some(vec![reason]);
+            return false;
         }
         if jobs
             .iter()
@@ -7503,7 +7510,7 @@ impl StencilApp {
             self.send.summary = Some(vec![i18n::t(
                 "The selected machine has no direct connection for this job.",
             )]);
-            return;
+            return false;
         }
         self.send.busy = true;
         let result = self.send.hardware_result.clone();
@@ -7527,7 +7534,9 @@ impl StencilApp {
         if let Err(error) = spawned {
             self.send.busy = false;
             self.send.summary = Some(vec![error.to_string()]);
+            return false;
         }
+        true
     }
 
     /// Run a hardware command on `doc` in the background (the test cut sends its own design).
@@ -7579,6 +7588,8 @@ impl StencilApp {
             } else {
                 stencilcraft_ui_egui::CUT_BORDER_INSET_MM
             }),
+            // Only the jobs of a cut from the Send tab read marks (`with_regmarks`).
+            regmarks: None,
         }
     }
 
@@ -8058,6 +8069,7 @@ impl StencilApp {
             .show(ui);
         self.send_mode_ui(ui);
         Divider::horizontal().show(ui);
+        self.send_regmarks_ui(ui);
         let selected_connection = self.cutter_chosen();
         if selected_connection && !self.send.bbox_only {
             let _ = Text::new(
@@ -8088,7 +8100,7 @@ impl StencilApp {
         {
             self.send.summary = Some(self.encode_send_summary());
             if let Some(summary) = &mut self.send.summary {
-                summary.push("Legacy preview: action, tool, holder, passes and mirror are not reflected. Use Validate USB cut for the selected settings.".into());
+                summary.push("Legacy preview: action, tool, holder, passes, mirror and registration marks are not reflected. Use Validate USB cut for the selected settings.".into());
             }
         }
         #[cfg(not(target_arch = "wasm32"))]

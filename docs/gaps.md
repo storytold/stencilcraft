@@ -218,8 +218,10 @@ clean-room posture for studying Silhouette Studio and Cricut Design Space.
     fills, line colours and placed raster images, at 100 %) or a PDF of the page in the
     system viewer, and View › Show Print Border draws a quarter-inch printable area.
     Panels › Print & Cut sets the marks' length, thickness and inset, bleed, and warns
-    about shapes over the marks. Missing: other mark styles, gradients, reading the marks
-    with the cutter's sensor, and calibration. Scan-to-cut (PixScan) is low priority.
+    about shapes over the marks. The Send tab can have the cutter read Type 2 marks
+    (untried on hardware). Missing: other mark styles, gradients, reading Type 1 marks from
+    the app, reading marks in the row-per-colour or row-per-layer Send modes, and
+    calibration. Scan-to-cut (PixScan) is low priority.
 26. **Formats**: DXF, CDR/CMX, HP-GL (`.plt`), PDF and EPS/AI vector import (File › Import; HP-GL
     labels, symbols, tick marks and raster data are left out and reported), PDF/PNG/JPEG export
     (File › Export) and placed raster images are available with the fidelity limits in

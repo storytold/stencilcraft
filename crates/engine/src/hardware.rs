@@ -76,7 +76,29 @@ pub enum HardwareCommand {
         /// does: lines are clipped there and the parts outside are not cut. Omitted cuts all.
         #[serde(default)]
         clip_inset_mm: Option<f64>,
+        /// Silhouette: place the cut from these printed registration marks. With `search` or
+        /// `quad` the cutter looks for them first; else line the first one up by hand. The
+        /// design is never clipped, so not with `clip_inset_mm`. Omitted reads no marks.
+        #[serde(default)]
+        regmarks: Option<RegistrationMarks>,
     },
+}
+
+/// Printed registration marks, millimetres, with the keys of `machine.dry_run`'s `regmarks`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct RegistrationMarks {
+    /// Mark spacing across the material and along the feed.
+    pub width: f64,
+    pub length: f64,
+    /// The first (top-left) mark's position on the page.
+    pub x: f64,
+    pub y: f64,
+    /// Search for the marks optically.
+    #[serde(default)]
+    pub search: bool,
+    /// Four marks; implies `search`.
+    #[serde(default)]
+    pub quad: bool,
 }
 
 /// A Bluetooth endpoint. For LE, `address` is the `location` discovery returned. For Classic
@@ -153,6 +175,7 @@ fn execute(
         bluetooth,
         send,
         packet_bytes,
+        regmarks,
         ..
     } = command
     else {
@@ -171,16 +194,15 @@ fn execute(
             "Network sends are for GP-GL, HP-GL and DMPL plotters".into(),
         ));
     }
-    if !send {
+    let mut reply = if !send {
         let mut reply =
             serde_json::json!({"model":model,"bytes":program.to_stream().len(),"sent":false});
         note_not_sent(caps, &mut reply);
-        return Ok(reply);
-    }
-    if let Some(address) = network {
-        send_network(caps, address, &job, cancel)
+        reply
+    } else if let Some(address) = network {
+        send_network(caps, address, &job, cancel)?
     } else if let Some(target) = bluetooth {
-        send_bluetooth(caps, target, &job, cancel)
+        send_bluetooth(caps, target, &job, cancel)?
     } else {
         send_usb(
             caps,
@@ -188,8 +210,21 @@ fn execute(
             &job,
             packet_bytes.unwrap_or(machine::AUTO_PACKET_BYTES),
             cancel,
-        )
+        )?
+    };
+    // The reply proves the registration was honoured: a client against an older desktop,
+    // which drops the unknown field, sees no echo and knows the option was not applied.
+    if let Some(r) = regmarks {
+        reply["regmarks"] = serde_json::json!({
+            "width": r.width,
+            "length": r.length,
+            "x": r.x,
+            "y": r.y,
+            "search": r.search || r.quad,
+            "quad": r.quad,
+        });
     }
+    Ok(reply)
 }
 
 /// The byte stream the cutter would receive for a `hardware.cut` command, built with the
@@ -233,6 +268,7 @@ fn cut_program(
         weld,
         track_enhancing,
         clip_inset_mm,
+        regmarks,
         ..
     } = command
     else {
@@ -255,6 +291,13 @@ fn cut_program(
         .ok_or_else(|| machine::MachineError::Config(format!("Unknown cutter {model}")))?;
     let clip = match clip_inset_mm {
         None => None,
+        // A design outside the marks is refused, so dropping the caller's border would cut
+        // more than asked.
+        Some(_) if regmarks.is_some() => {
+            return Err(machine::MachineError::Config(
+                "A cut with registration marks cannot be clipped: give regmarks or clip_inset_mm, not both".into(),
+            ));
+        }
         Some(inset) if inset.is_finite() && *inset >= 0.0 => {
             let (w, h) = (doc.board.width_mm, doc.board.height_mm);
             if !(w.is_finite() && h.is_finite()) || inset * 2.0 >= w.min(h) {
@@ -349,6 +392,15 @@ fn cut_program(
         closed_overcut_mm: *overcut_mm,
         weld: *weld,
         track_enhancing: *track_enhancing,
+        // The dry run below refuses cutters without the sensor and designs outside the marks.
+        registration: regmarks.map(|r| machine::Registration {
+            width_mm: r.width,
+            length_mm: r.length,
+            origin_right_mm: r.x,
+            origin_down_mm: r.y,
+            search: r.search || r.quad,
+            quad: r.quad,
+        }),
         ..Default::default()
     };
     let program = machine::dry_run(caps, &job)?;
@@ -874,6 +926,7 @@ mod tests {
             track_enhancing: false,
             packet_bytes: None,
             clip_inset_mm: None,
+            regmarks: None,
         };
         assert!(run(&stencilcraft_doc::Document::default(), &command).is_err());
     }
@@ -907,6 +960,7 @@ mod tests {
             track_enhancing: false,
             packet_bytes: None,
             clip_inset_mm: None,
+            regmarks: None,
         };
         assert!(run(&engine.doc, &command).is_ok());
         if let HardwareCommand::Cut { force, .. } = &mut command {
@@ -976,6 +1030,7 @@ mod tests {
             track_enhancing: false,
             packet_bytes: None,
             clip_inset_mm: None,
+            regmarks: None,
         };
         assert!(run(&engine.doc, &command).is_err());
         engine.run(crate::Command::DocumentSetBoard {
@@ -1023,6 +1078,7 @@ mod tests {
             track_enhancing: false,
             packet_bytes: None,
             clip_inset_mm: None,
+            regmarks: None,
         };
         let first = execute(&engine.doc, &command, &AtomicBool::new(false))?;
         if let HardwareCommand::Cut { passes, .. } = &mut command {
@@ -1199,6 +1255,51 @@ mod tests {
             r#"{"command":"hardware.cut","params":{"model":"cameo-4-pro","location":"1-2","mat":"none","force":10,"speed":5}}"#,
         )?;
         assert!(matches!(command, HardwareCommand::Cut { send: false, .. }));
+        Ok(())
+    }
+
+    #[test]
+    fn the_reply_echoes_the_registration_it_honoured() -> Result<(), Box<dyn std::error::Error>> {
+        let mut engine = crate::Engine::new(stencilcraft_doc::Document::default());
+        engine.run(crate::Command::ShapeAddRect {
+            x: 40.0,
+            y: 40.0,
+            width: 10.0,
+            height: 10.0,
+        })?;
+        // A supported cutter: the dry-run reply proves the marks were honoured, quad included.
+        let command: HardwareCommand = serde_json::from_value(serde_json::json!({
+            "command": "hardware.cut",
+            "params": {
+                "model": "cameo-5-alpha", "location": "1-2", "mat": "none",
+                "force": 10, "speed": 5,
+                "regmarks": {"width": 180.0, "length": 230.0, "x": 15.0, "y": 20.0, "quad": true}
+            }
+        }))?;
+        let reply = execute(&engine.doc, &command, &AtomicBool::new(false))?;
+        assert_eq!(reply["regmarks"]["search"], serde_json::json!(true));
+        assert_eq!(reply["regmarks"]["quad"], serde_json::json!(true));
+        assert_eq!(reply["regmarks"]["width"], serde_json::json!(180.0));
+        // Without the option the reply carries no echo, so a client can tell the two apart.
+        let plain: HardwareCommand = serde_json::from_value(serde_json::json!({
+            "command": "hardware.cut",
+            "params": {
+                "model": "cameo-5-alpha", "location": "1-2", "mat": "none",
+                "force": 10, "speed": 5
+            }
+        }))?;
+        let reply = execute(&engine.doc, &plain, &AtomicBool::new(false))?;
+        assert!(reply.get("regmarks").is_none());
+        // A cutter without the sensor refuses the option instead of implying it was applied.
+        let unsupported: HardwareCommand = serde_json::from_value(serde_json::json!({
+            "command": "hardware.cut",
+            "params": {
+                "model": "generic-hpgl", "location": "1-2", "mat": "none",
+                "force": 10, "speed": 5,
+                "regmarks": {"width": 180.0, "length": 230.0, "x": 15.0, "y": 20.0}
+            }
+        }))?;
+        assert!(execute(&engine.doc, &unsupported, &AtomicBool::new(false)).is_err());
         Ok(())
     }
 

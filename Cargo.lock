@@ -226,7 +226,7 @@ dependencies = [
  "ndk-context",
  "ndk-sys",
  "num_enum",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -656,7 +656,7 @@ dependencies = [
  "log",
  "serde",
  "serde-xml-rs",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tokio",
  "uuid",
 ]
@@ -731,7 +731,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "once_cell",
  "static_assertions",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tokio",
  "tokio-stream",
  "uuid",
@@ -969,7 +969,7 @@ version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1166,7 +1166,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "web-time",
 ]
 
@@ -1176,7 +1176,7 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=23104aa32251628b6932b64f77d358001714fc1e#23104aa32251628b6932b64f77d358001714fc1e"
 dependencies = [
  "qrcodegen",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1296,7 +1296,7 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=23104aa32251628b6932b64f77d358001714fc1e#23104aa32251628b6932b64f77d358001714fc1e"
 dependencies = [
  "memchr",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1328,7 +1328,7 @@ dependencies = [
  "craft-zip",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "zip",
 ]
 
@@ -1360,7 +1360,7 @@ dependencies = [
  "encoding_rs",
  "kurbo",
  "log",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1369,7 +1369,7 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=23104aa32251628b6932b64f77d358001714fc1e#23104aa32251628b6932b64f77d358001714fc1e"
 dependencies = [
  "kurbo",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1378,7 +1378,7 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=23104aa32251628b6932b64f77d358001714fc1e#23104aa32251628b6932b64f77d358001714fc1e"
 dependencies = [
  "kurbo",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "vectorcraft-doc",
  "vectorcraft-eps",
 ]
@@ -1410,7 +1410,7 @@ dependencies = [
  "craft-raster-codecs",
  "craft-svg",
  "kurbo",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1430,7 +1430,7 @@ dependencies = [
  "rustix 1.1.6",
  "serde_json",
  "skrifa 0.47.0",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "unicode-bidi",
  "unicode-segmentation",
  "windows-registry",
@@ -1443,7 +1443,7 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=23104aa32251628b6932b64f77d358001714fc1e#23104aa32251628b6932b64f77d358001714fc1e"
 dependencies = [
  "skrifa 0.47.0",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1530,7 +1530,7 @@ dependencies = [
  "skrifa 0.47.0",
  "slh-dsa",
  "tar",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "toml",
  "ureq",
  "wuff",
@@ -1546,7 +1546,7 @@ name = "craft-gcode"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=23104aa32251628b6932b64f77d358001714fc1e#23104aa32251628b6932b64f77d358001714fc1e"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1570,7 +1570,7 @@ dependencies = [
  "pollster",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "windows-registry",
 ]
 
@@ -1628,7 +1628,7 @@ source = "git+https://github.com/storytold/craft-libs?rev=23104aa32251628b6932b6
 dependencies = [
  "craft-xml",
  "craft-zip",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1655,7 +1655,7 @@ dependencies = [
  "rayon",
  "serde_json",
  "sha2 0.10.9",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tiff",
  "zune-core",
  "zune-jpeg",
@@ -1667,7 +1667,7 @@ name = "craft-jpeg"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=23104aa32251628b6932b64f77d358001714fc1e#23104aa32251628b6932b64f77d358001714fc1e"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1795,7 +1795,7 @@ dependencies = [
  "craft-geom",
  "kurbo",
  "linesweeper",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1810,7 +1810,7 @@ dependencies = [
  "krilla",
  "kurbo",
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1821,7 +1821,7 @@ dependencies = [
  "hayro-interpret",
  "hayro-syntax",
  "krilla",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1883,7 +1883,7 @@ source = "git+https://github.com/storytold/craft-libs?rev=23104aa32251628b6932b6
 dependencies = [
  "kurbo",
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1892,7 +1892,7 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=23104aa32251628b6932b64f77d358001714fc1e#23104aa32251628b6932b64f77d358001714fc1e"
 dependencies = [
  "png 0.18.1",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1917,7 +1917,7 @@ dependencies = [
  "craft-dds",
  "craft-image-codecs",
  "image",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1945,7 +1945,7 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=23104aa32251628b6932b64f77d358001714fc1e#23104aa32251628b6932b64f77d358001714fc1e"
 dependencies = [
  "kurbo",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1968,7 +1968,7 @@ dependencies = [
  "kurbo",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1978,7 +1978,7 @@ source = "git+https://github.com/storytold/craft-libs?rev=23104aa32251628b6932b6
 dependencies = [
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -1994,7 +1994,7 @@ dependencies = [
  "quick-xml 0.41.0",
  "resvg",
  "roxmltree",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "usvg",
 ]
 
@@ -2021,7 +2021,7 @@ name = "craft-texture"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=23104aa32251628b6932b64f77d358001714fc1e#23104aa32251628b6932b64f77d358001714fc1e"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -2063,7 +2063,7 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=23104aa32251628b6932b64f77d358001714fc1e#23104aa32251628b6932b64f77d358001714fc1e"
 dependencies = [
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tiff",
 ]
 
@@ -2326,7 +2326,7 @@ source = "git+https://github.com/storytold/craft-libs?rev=23104aa32251628b6932b6
 dependencies = [
  "quick-xml 0.41.0",
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -2335,7 +2335,7 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=23104aa32251628b6932b64f77d358001714fc1e#23104aa32251628b6932b64f77d358001714fc1e"
 dependencies = [
  "flate2",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "zip",
 ]
 
@@ -2845,7 +2845,7 @@ dependencies = [
  "epaint",
  "log",
  "profiling",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "type-map",
  "web-time",
  "wgpu",
@@ -3648,7 +3648,7 @@ dependencies = [
  "hashbrown 0.16.1",
  "log",
  "presser",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "windows",
 ]
 
@@ -4416,7 +4416,7 @@ dependencies = [
  "jni-sys 0.4.1",
  "log",
  "simd_cesu8",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "walkdir",
  "windows-link",
 ]
@@ -4696,7 +4696,7 @@ dependencies = [
  "khronos-egl",
  "memmap2",
  "rustix 1.1.6",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tracing",
  "wayland-backend",
  "wayland-client",
@@ -4897,7 +4897,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
  "png 0.18.1",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "windows-sys 0.61.2",
 ]
 
@@ -4951,7 +4951,7 @@ dependencies = [
  "once_cell",
  "rustc-hash 1.1.0",
  "spirv",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "unicode-ident",
 ]
 
@@ -4964,7 +4964,7 @@ dependencies = [
  "hashbrown 0.17.1",
  "indexmap",
  "rustc-hash 1.1.0",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -6395,7 +6395,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "60dc65c0ff1a7ae1294b0c67b9f14baf70b644404010370171787bfac1038fc0"
 dependencies = [
  "libredox",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -6802,7 +6802,7 @@ checksum = "cc2215ce3e6a77550b80a1c37251b7d294febaf42e36e21b7b411e0bf54d540d"
 dependencies = [
  "log",
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "xml",
 ]
 
@@ -7090,7 +7090,7 @@ dependencies = [
  "log",
  "memmap2",
  "rustix 1.1.6",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "wayland-backend",
  "wayland-client",
  "wayland-csd-frame",
@@ -7260,7 +7260,7 @@ dependencies = [
  "stencilcraft-svg",
  "stencilcraft-testkit",
  "stencilcraft-tiling",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -7309,7 +7309,7 @@ dependencies = [
  "stencilcraft-machine",
  "stencilcraft-raster",
  "stencilcraft-svg",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "vectorcraft-engine",
  "vectorcraft-geom",
  "vectorcraft-pathops",
@@ -7327,7 +7327,7 @@ dependencies = [
  "stencilcraft-geom",
  "stencilcraft-raster",
  "stencilcraft-scan",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -7337,7 +7337,7 @@ dependencies = [
  "kurbo",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "vectorcraft-geom",
  "vectorcraft-pathops",
 ]
@@ -7347,7 +7347,7 @@ name = "stencilcraft-geom"
 version = "0.1.2"
 dependencies = [
  "kurbo",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -7366,7 +7366,7 @@ dependencies = [
  "stencilcraft-pdf",
  "stencilcraft-raster",
  "stencilcraft-svg",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tiny-skia 0.12.0",
 ]
 
@@ -7378,7 +7378,7 @@ dependencies = [
  "serde",
  "stencilcraft-doc",
  "stencilcraft-geom",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "vectorcraft-geom",
  "vectorcraft-pathops",
 ]
@@ -7397,7 +7397,7 @@ dependencies = [
  "stencilcraft-geom",
  "stencilcraft-kerf",
  "stencilcraft-raster",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tiny-skia 0.12.0",
  "toml",
  "vectorcraft-geom",
@@ -7436,7 +7436,7 @@ dependencies = [
  "stencilcraft-svg",
  "stencilcraft-testkit",
  "stencilcraft-tiling",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -7448,7 +7448,7 @@ dependencies = [
  "kurbo",
  "stencilcraft-doc",
  "stencilcraft-raster",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -7460,7 +7460,7 @@ dependencies = [
  "serde",
  "stencilcraft-doc",
  "stencilcraft-geom",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -7470,7 +7470,7 @@ dependencies = [
  "kurbo",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -7481,7 +7481,7 @@ dependencies = [
  "craft-silhouette-studio",
  "kurbo",
  "stencilcraft-doc",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -7493,7 +7493,7 @@ dependencies = [
  "stencilcraft-doc",
  "stencilcraft-geom",
  "stencilcraft-testkit",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -7512,7 +7512,7 @@ dependencies = [
  "kurbo",
  "stencilcraft-doc",
  "stencilcraft-geom",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -7758,11 +7758,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.21"
+version = "2.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+checksum = "ea02127266918ef4da7ab8c4599b7fbd21e7bc6627fc2454b9834b3a17cfb7c6"
 dependencies = [
- "thiserror-impl 2.0.21",
+ "thiserror-impl 2.0.27",
 ]
 
 [[package]]
@@ -7778,13 +7778,14 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.21"
+version = "2.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+checksum = "8affb847cf9e2042115052c2c7103652ebffd3a83225849e2434b0266e7a0e1f"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.9",
+ "unicode-ident",
 ]
 
 [[package]]
@@ -8114,7 +8115,7 @@ version = "0.1.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7285e83a80ce76f5e7bce79fa41f68d78ba62d1003cf27bf748ab24413808cf4"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -8324,7 +8325,7 @@ dependencies = [
  "moxcms",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -8338,7 +8339,7 @@ dependencies = [
  "kurbo",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tiff",
  "vectorcraft-color",
  "vectorcraft-geom",
@@ -8375,7 +8376,7 @@ dependencies = [
  "rustix 1.1.6",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "vectorcraft-affinity",
  "vectorcraft-brush",
  "vectorcraft-cad",
@@ -8428,7 +8429,7 @@ dependencies = [
  "rustix 1.1.6",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "vectorcraft-doc",
 ]
 
@@ -8439,7 +8440,7 @@ source = "git+https://github.com/storytold/vectorcraft?rev=6b3a6b8788ebcb420d694
 dependencies = [
  "kurbo",
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -8464,7 +8465,7 @@ source = "git+https://github.com/storytold/vectorcraft?rev=6b3a6b8788ebcb420d694
 dependencies = [
  "kurbo",
  "linesweeper",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "vectorcraft-geom",
 ]
 
@@ -8488,7 +8489,7 @@ dependencies = [
  "sha2 0.10.9",
  "skrifa 0.47.0",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "vectorcraft-brush",
  "vectorcraft-color",
  "vectorcraft-doc",
@@ -8505,7 +8506,7 @@ source = "git+https://github.com/storytold/vectorcraft?rev=6b3a6b8788ebcb420d694
 dependencies = [
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "vectorcraft-color",
  "vectorcraft-doc",
  "vectorcraft-geom",
@@ -8552,7 +8553,7 @@ dependencies = [
  "serde",
  "serde_json",
  "svgtypes",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "usvg",
  "vectorcraft-brush",
  "vectorcraft-color",
@@ -8617,7 +8618,7 @@ dependencies = [
  "image",
  "kurbo",
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "vectorcraft-geom",
 ]
 
@@ -8634,7 +8635,7 @@ dependencies = [
  "peniko",
  "png 0.18.1",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -8651,7 +8652,7 @@ dependencies = [
  "peniko",
  "png 0.18.1",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -8667,7 +8668,7 @@ dependencies = [
  "peniko",
  "png 0.18.1",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -9110,7 +9111,7 @@ dependencies = [
  "raw-window-handle",
  "rustc-hash 1.1.0",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "wgpu-core-deps-apple",
  "wgpu-core-deps-emscripten",
  "wgpu-core-deps-wasm",
@@ -9201,7 +9202,7 @@ dependencies = [
  "renderdoc-sys",
  "smallvec",
  "static_assertions",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "wasm-bindgen",
  "wayland-sys",
  "web-sys",
@@ -9598,7 +9599,7 @@ dependencies = [
  "log",
  "os_pipe",
  "rustix 1.1.6",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "tree_magic_mini",
  "wayland-backend",
  "wayland-client",
@@ -9698,7 +9699,7 @@ dependencies = [
  "rand",
  "scopeguard",
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.27",
  "url",
  "widestring",
  "windows",

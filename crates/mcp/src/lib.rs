@@ -2052,20 +2052,18 @@ fn gcode_settings(
 /// The machine registry as JSON (`machines.list`): every `Capabilities` row
 /// from `machines.toml`; `null` = not publicly documented.
 pub fn machines_json() -> serde_json::Value {
-    serde_json::to_value(stencilcraft_machine::DeviceRegistry::builtin().machines())
+    serde_json::to_value(stencilcraft_machine::registry().machines())
         .unwrap_or(serde_json::Value::Null)
 }
 
 /// `machine.capabilities`: one machine's full capability row.
 fn machine_capabilities(params: &serde_json::Value) -> Result<serde_json::Value, ProtocolError> {
     let id = str_param(params, "model")?;
-    let caps = stencilcraft_machine::DeviceRegistry::builtin()
-        .by_id(&id)
-        .ok_or_else(|| {
-            ProtocolError::Bad(format!(
-                "machine.capabilities: unknown model `{id}` (see machines_list)"
-            ))
-        })?;
+    let caps = stencilcraft_machine::registry().by_id(&id).ok_or_else(|| {
+        ProtocolError::Bad(format!(
+            "machine.capabilities: unknown model `{id}` (see machines_list)"
+        ))
+    })?;
     serde_json::to_value(caps).map_err(|e| ProtocolError::Internal(e.to_string()))
 }
 
@@ -2082,7 +2080,7 @@ fn machine_dry_run(
     let doc = &session.engine.doc;
     let bad = |e: String| ProtocolError::Bad(format!("machine.dry_run: {e}"));
     let id = str_param(params, "model")?;
-    let caps = m::DeviceRegistry::builtin()
+    let caps = m::registry()
         .by_id(&id)
         .ok_or_else(|| bad(format!("unknown model `{id}` (see machines_list)")))?;
     let media = match params.get("media") {
@@ -2228,7 +2226,7 @@ fn machine_dry_run(
     job.split_layers(layers, &settings)
         .map_err(|e| bad(e.to_string()))?;
     let program = m::dry_run(caps, &job).map_err(|e| bad(e.to_string()))?;
-    let stream = program.to_stream();
+    let stream = m::program_bytes(caps, &program);
     let written = match params.get("path").and_then(serde_json::Value::as_str) {
         Some(path) => {
             session
@@ -2738,6 +2736,10 @@ mod tests {
             list.iter()
                 .any(|m| m["id"] == "curio" && m["usb"].is_null())
         );
+        assert!(
+            list.iter()
+                .any(|m| m["id"] == "loklik-icraft" && m["support"] == "experimental")
+        );
 
         let src = write_tmp("dry.stencilcraft", &doc_json());
         session
@@ -2799,6 +2801,31 @@ mod tests {
             r.contains("\"ok\":false") && r.contains("not implemented") && r.contains("SVG"),
             "{r}"
         );
+        let r = session
+            .handle_line(
+                r#"{"id":14,"method":"machine.dry_run","params":{"model":"loklik-icraft","force":25,"speed":10}}"#,
+            )
+            .unwrap()
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&r).unwrap();
+        assert_eq!(v["ok"], true, "{r}");
+        assert_eq!(v["result"]["protocol"], "gcode");
+        let lines = v["result"]["transcript"].as_array().unwrap();
+        assert!(lines.iter().any(|l| l == "G1 Z-0.25 F300"), "{r}");
+        assert!(
+            lines.iter().any(|l| l
+                .as_str()
+                .is_some_and(|s| s.starts_with("G1 X") && s.ends_with(" F600"))),
+            "{r}"
+        );
+        assert!(!r.contains("M4 S"), "{r}");
+        let r = session
+            .handle_line(
+                r#"{"id":15,"method":"machine.dry_run","params":{"model":"loklik-icraft","force":101}}"#,
+            )
+            .unwrap()
+            .unwrap();
+        assert!(r.contains("\"ok\":false") && r.contains("force 101"), "{r}");
         let r = session
             .handle_line(r#"{"id":6,"method":"machine.dry_run","params":{"model":"warp-plotter"}}"#)
             .unwrap()

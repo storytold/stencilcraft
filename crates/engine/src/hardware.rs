@@ -17,6 +17,13 @@ pub enum HardwareCommand {
     /// List paired Linux Classic serial cutters without opening a connection.
     #[serde(rename = "hardware.bluetooth_classic_devices")]
     BluetoothClassicDevices,
+    /// Enumerate USB serial ports without opening them. `model` tags the
+    /// candidates for a serial G-code profile such as the LOKLiK iCraft.
+    #[serde(rename = "hardware.serial_devices")]
+    SerialDevices {
+        #[serde(default)]
+        model: Option<String>,
+    },
     /// Ask the USB cutter at `location` whether it is ready, busy or without media, and for its
     /// firmware version. Nothing moves.
     #[serde(rename = "hardware.status")]
@@ -145,7 +152,10 @@ fn execute(
         ));
     }
     if let HardwareCommand::Status { location } = command {
-        return usb_status(location);
+        return status_at(location);
+    }
+    if let HardwareCommand::SerialDevices { model } = command {
+        return serial_devices(model.as_deref());
     }
     let HardwareCommand::Cut {
         model,
@@ -172,8 +182,11 @@ fn execute(
         ));
     }
     if !send {
-        let mut reply =
-            serde_json::json!({"model":model,"bytes":program.to_stream().len(),"sent":false});
+        let mut reply = serde_json::json!({
+            "model": model,
+            "bytes": machine::program_bytes(caps, &program).len(),
+            "sent": false
+        });
         note_not_sent(caps, &mut reply);
         return Ok(reply);
     }
@@ -182,7 +195,7 @@ fn execute(
     } else if let Some(target) = bluetooth {
         send_bluetooth(caps, target, &job, cancel)
     } else {
-        send_usb(
+        send_physical(
             caps,
             location,
             &job,
@@ -200,7 +213,7 @@ pub fn plot_data(
     command: &HardwareCommand,
 ) -> Result<Vec<u8>, EngineError> {
     cut_program(doc, command)
-        .map(|(_, _, program)| program.to_stream())
+        .map(|(caps, _, program)| machine::program_bytes(caps, &program))
         .map_err(|e| EngineError::Invalid(e.to_string()))
 }
 
@@ -250,7 +263,7 @@ fn cut_program(
             "Overcut must be 0 to 10 mm".into(),
         ));
     }
-    let caps = machine::DeviceRegistry::builtin()
+    let caps = machine::registry()
         .by_id(model)
         .ok_or_else(|| machine::MachineError::Config(format!("Unknown cutter {model}")))?;
     let clip = match clip_inset_mm {
@@ -447,7 +460,7 @@ fn windows_ble_preview(
 ))]
 fn devices() -> Result<serde_json::Value, machine::MachineError> {
     Ok(serde_json::Value::Array(machine::list_usb_devices()?.into_iter().map(|d| {
-        let caps = machine::DeviceRegistry::builtin().by_usb(d.vendor_id, d.product_id);
+        let caps = machine::registry().by_usb(d.vendor_id, d.product_id);
         serde_json::json!({"location":d.location,"product":d.product,"model":caps.map(|c| &c.id),"name":caps.map(|c| &c.name)})
     }).collect()))
 }
@@ -458,6 +471,32 @@ fn devices() -> Result<serde_json::Value, machine::MachineError> {
 fn devices() -> Result<serde_json::Value, machine::MachineError> {
     Err(machine::MachineError::Config(
         "USB support is disabled in this build".into(),
+    ))
+}
+
+/// USB serial ports as candidate G-code locations. The iCraft's USB-serial
+/// bridge id is not published, so every USB serial port is listed and tagged
+/// with the selected serial profile when one is given.
+fn serial_devices(model: Option<&str>) -> Result<serde_json::Value, machine::MachineError> {
+    let caps = model
+        .and_then(|id| machine::registry().by_id(id))
+        .filter(|caps| machine::is_serial_gcode(caps));
+    Ok(serde_json::Value::Array(
+        machine::list_usb_serial_devices()?
+            .into_iter()
+            .map(|device| {
+                let location = device.location(machine::ICRAFT_SERIAL_BAUD);
+                let product = device
+                    .product
+                    .unwrap_or_else(|| format!("USB serial port {}", device.port));
+                serde_json::json!({
+                    "location": location,
+                    "product": product,
+                    "model": caps.map(|c| &c.id),
+                    "name": caps.map(|c| &c.name),
+                })
+            })
+            .collect(),
     ))
 }
 /// The parts of `points` inside `rect` (x0, y0, x1, y1), as open runs; a closed line wholly
@@ -534,6 +573,53 @@ pub fn status_label(status: &machine::DeviceStatus) -> String {
     }
 }
 
+/// A Grbl status as the Send tab shows it.
+#[cfg(all(
+    feature = "serial",
+    not(any(target_arch = "wasm32", target_os = "freebsd"))
+))]
+fn grbl_status_label(status: &machine::MachineStatus) -> String {
+    match status {
+        machine::MachineStatus::Ready => "ready".to_string(),
+        machine::MachineStatus::Busy => "busy".to_string(),
+        machine::MachineStatus::Paused => "paused".to_string(),
+        machine::MachineStatus::MediaUnloaded => "no media loaded".to_string(),
+        machine::MachineStatus::Error(reason) => format!("error ({reason})"),
+        machine::MachineStatus::Unknown(text) if text.trim().is_empty() => "unknown".to_string(),
+        machine::MachineStatus::Unknown(text) => format!("unknown ({})", text.trim()),
+    }
+}
+
+fn status_at(location: &str) -> Result<serde_json::Value, machine::MachineError> {
+    if location.trim_start().starts_with("serial:") {
+        return serial_status(location);
+    }
+    usb_status(location)
+}
+
+#[cfg(all(
+    feature = "serial",
+    not(any(target_arch = "wasm32", target_os = "freebsd"))
+))]
+fn serial_status(location: &str) -> Result<serde_json::Value, machine::MachineError> {
+    let mut transport = machine::transport_spec(location)?.open()?;
+    let status = machine::grbl_status(transport.as_mut())?;
+    Ok(serde_json::json!({
+        "status": grbl_status_label(&status),
+        "firmware": serde_json::Value::Null,
+    }))
+}
+
+#[cfg(not(all(
+    feature = "serial",
+    not(any(target_arch = "wasm32", target_os = "freebsd"))
+)))]
+fn serial_status(_: &str) -> Result<serde_json::Value, machine::MachineError> {
+    Err(machine::MachineError::Config(
+        "Serial support is disabled in this build; rebuild with serial enabled".into(),
+    ))
+}
+
 #[cfg(all(
     feature = "usb",
     not(any(target_arch = "wasm32", target_os = "freebsd"))
@@ -554,6 +640,56 @@ fn usb_status(_: &str) -> Result<serde_json::Value, machine::MachineError> {
     devices()
 }
 
+fn send_physical(
+    caps: &machine::Capabilities,
+    location: &str,
+    job: &machine::CutJob,
+    packet: usize,
+    cancel: &AtomicBool,
+) -> Result<serde_json::Value, machine::MachineError> {
+    if location.trim_start().starts_with("serial:") {
+        return send_serial(caps, location, job, cancel);
+    }
+    send_usb(caps, location, job, packet, cancel)
+}
+
+#[cfg(all(
+    feature = "serial",
+    not(any(target_arch = "wasm32", target_os = "freebsd"))
+))]
+fn send_serial(
+    caps: &machine::Capabilities,
+    location: &str,
+    job: &machine::CutJob,
+    cancel: &AtomicBool,
+) -> Result<serde_json::Value, machine::MachineError> {
+    if !machine::is_serial_gcode(caps) {
+        return Err(machine::MachineError::Config(
+            "This machine does not use a USB serial connection".into(),
+        ));
+    }
+    let transport = machine::transport_spec(location)?.open()?;
+    let mut driver = machine::Driver::new(caps.clone(), transport);
+    check_cancellation(cancel)?;
+    let report = driver.send(job, &mut machine::NoHooks)?;
+    Ok(serde_json::json!({"sent":true,"bytes":report.bytes,"firmware":report.version}))
+}
+
+#[cfg(not(all(
+    feature = "serial",
+    not(any(target_arch = "wasm32", target_os = "freebsd"))
+)))]
+fn send_serial(
+    _: &machine::Capabilities,
+    _: &str,
+    _: &machine::CutJob,
+    _: &AtomicBool,
+) -> Result<serde_json::Value, machine::MachineError> {
+    Err(machine::MachineError::Config(
+        "Serial support is disabled in this build; rebuild with serial enabled".into(),
+    ))
+}
+
 #[cfg(all(
     feature = "usb",
     not(any(target_arch = "wasm32", target_os = "freebsd"))
@@ -572,15 +708,14 @@ fn send_usb(
         .ok_or_else(|| {
             machine::MachineError::Config("Selected cutter disconnected; refresh devices".into())
         })?;
-    if machine::DeviceRegistry::builtin().by_usb(device.vendor_id, device.product_id) != Some(caps)
-    {
+    if machine::registry().by_usb(device.vendor_id, device.product_id) != Some(caps) {
         return Err(machine::MachineError::Config(
             "Selected USB device does not match the job model".into(),
         ));
     }
     let transport =
         machine::PacketTransport::new(machine::UsbTransport::open(Some(location))?, packet);
-    let mut driver = machine::MachineDriver::new(caps.clone(), Box::new(transport));
+    let mut driver = machine::Driver::new(caps.clone(), Box::new(transport));
     check_cancellation(cancel)?;
     let report = driver.send(job, &mut machine::NoHooks)?;
     Ok(serde_json::json!({"sent":true,"bytes":report.bytes,"firmware":report.version}))
@@ -650,7 +785,7 @@ fn send_bluetooth(
     };
     transport.write(machine::ESC_INIT.as_bytes())?;
     let version = machine::query_version(transport.as_mut())?;
-    if machine::DeviceRegistry::builtin().by_firmware(&version) != Some(caps) {
+    if machine::registry().by_firmware(&version) != Some(caps) {
         return Err(machine::MachineError::Protocol(format!(
             "Bluetooth firmware {version:?} does not identify the selected model {}",
             caps.id
@@ -1258,6 +1393,64 @@ mod tests {
         assert!(!received.is_empty());
         assert_eq!(sent["bytes"].as_u64(), Some(received.len() as u64));
         assert_eq!(sent["not_sent"], serde_json::json!(["force", "speed"]));
+        Ok(())
+    }
+
+    #[test]
+    fn icraft_validation_encodes_z_axis_blade_gcode() -> Result<(), Box<dyn std::error::Error>> {
+        let mut engine = crate::Engine::new(stencilcraft_doc::Document::default());
+        engine.run(crate::Command::ShapeAddRect {
+            x: 10.0,
+            y: 10.0,
+            width: 10.0,
+            height: 10.0,
+        })?;
+        let command: HardwareCommand = serde_json::from_value(serde_json::json!({
+            "command": "hardware.cut",
+            "params": {
+                "model": "loklik-icraft",
+                "location": "serial:TEST_PORT@115200",
+                "mat": "none",
+                "force": 25,
+                "speed": 10,
+                "send": false
+            }
+        }))?;
+        let program = plot_data(&engine.doc, &command)?;
+        let text = String::from_utf8(program)?;
+        assert!(text.contains("G0 Z0"), "{text}");
+        assert!(text.contains("G1 Z-0.25 F300"), "{text}");
+        assert!(text.contains("F600"), "{text}");
+        // A pressure or speed outside the profile's ranges is refused before sending.
+        for (force, speed) in [(101, 10), (25, 51), (0, 10)] {
+            let mut invalid = command.clone();
+            if let HardwareCommand::Cut {
+                force: f, speed: s, ..
+            } = &mut invalid
+            {
+                *f = force;
+                *s = speed;
+            }
+            assert!(run(&engine.doc, &invalid).is_err(), "{force}/{speed}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn serial_device_command_round_trips() -> Result<(), Box<dyn std::error::Error>> {
+        let command: HardwareCommand = serde_json::from_str(
+            r#"{"command":"hardware.serial_devices","params":{"model":"loklik-icraft"}}"#,
+        )?;
+        assert!(matches!(
+            command,
+            HardwareCommand::SerialDevices { model: Some(ref m) } if m == "loklik-icraft"
+        ));
+        let bare: HardwareCommand =
+            serde_json::from_str(r#"{"command":"hardware.serial_devices","params":{}}"#)?;
+        assert!(matches!(
+            bare,
+            HardwareCommand::SerialDevices { model: None }
+        ));
         Ok(())
     }
 }

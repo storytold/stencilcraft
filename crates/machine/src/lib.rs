@@ -2,6 +2,35 @@
 
 pub use craft_machine::*;
 
+mod icraft;
+pub use icraft::{
+    DEFAULT_PRESSURE_STEP, DEFAULT_SPEED_STEP, Driver, EXTRA_MACHINES_TOML, ICRAFT_ID,
+    ICRAFT_SERIAL_BAUD, PRESSURE_STEP_MM, SPEED_STEP_MM_PER_SEC, SerialDevice, grbl_status,
+    is_serial_gcode, list_usb_serial_devices, program_bytes, program_stream, registry,
+    registry_error,
+};
+
+/// Validate, apply job settings and encode a job for a catalog profile.
+/// Experimental app-owned profiles use their own encoder; every other profile
+/// is the shared craft-machine driver.
+pub fn dry_run(
+    caps: &craft_machine::Capabilities,
+    job: &craft_machine::CutJob,
+) -> Result<craft_machine::CutProgram, craft_machine::MachineError> {
+    icraft::dry_run(caps, job)
+}
+
+/// Preview encoding for the desktop dry run, including app-owned profiles.
+pub fn encode_cut_for_caps(
+    caps: &craft_machine::Capabilities,
+    settings: &craft_machine::CutSettings,
+    paths: &[Vec<(f64, f64)>],
+    opts: &craft_machine::PlotOptions,
+    bbox_only: bool,
+) -> craft_machine::CutProgram {
+    icraft::encode_cut_for_caps(caps, settings, paths, opts, bbox_only)
+}
+
 /// Convert flattened document geometry into millimetre paths for the driver.
 pub fn paths_from_polylines(polylines: &[stencilcraft_geom::Polyline]) -> Vec<Vec<(f64, f64)>> {
     craft_machine::paths_from_polylines(

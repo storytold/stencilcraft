@@ -84,8 +84,9 @@ clean-room posture for studying Silhouette Studio and Cricut Design Space.
    warning. Profiles are GUI-only (no
    control-channel or MCP method), a gap against AGENTS rule 14. Missing: a material/machine preset table (the right
    numbers for a diode on 3 mm ply are the operator's, not a guess), separate
-   first/last-pass settings, Z-based knife/plotter mode with per-pass depth, lead-in
-   and lead-out, and corner power compensation on acceleration-limited machines.
+   first/last-pass settings, general export Z-based knife/plotter mode with per-pass
+   depth (the experimental LOKLiK iCraft direct profile uses a Z-axis blade encoder),
+   lead-in and lead-out, and corner power compensation on acceleration-limited machines.
    **Ownership:** the GRBL writer and reply parser live in shared `craft-gcode`.
    StencilCraft keeps operation dispatch, settings policy, and the export preview locally.
 5. **DXF**: layers carry operation colours (red cut, blue engrave; hidden layers are
@@ -189,7 +190,12 @@ clean-room posture for studying Silhouette Studio and Cricut Design Space.
     scope without a public protocol. A GP-GL, HP-GL or DMPL plotter can be reached at a
     typed `tcp://HOST:PORT`; missing: a desktop entry for Grbl and Silhouette models, send
     modes, the job queue, Test Cut and status over the network, discovery, and any try on a
-    real plotter.
+    real plotter. The experimental LOKLiK iCraft profile (#357) is listed and
+    encoded as Z-axis blade G-code over USB serial at 115200 baud; USB serial ports
+    are listed as candidates (no published bridge VID:PID), `hardware.serial_devices`
+    and the Send tab expose them, and the desktop `serial` feature is on by default.
+    Its hardware validation, Bluetooth, touch-off zeroing and pressure calibration
+    remain open.
 23. **Path editing tools**: the desktop now has Silhouette's drawing set — Line, Polyline,
     Curve, Arc, Freehand, Smooth Freehand, Knife and Eraser — with Shift/Alt modifiers,
     polygon/star/corner options, and point editing with click-to-add, a right-click point

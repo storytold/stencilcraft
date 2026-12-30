@@ -64,6 +64,14 @@ impl StencilApp {
 
     pub fn discovery_command(&self) -> stencilcraft_engine::HardwareCommand {
         use stencilcraft_engine::HardwareCommand;
+        if self.send.connection_mode == MakeConnection::Usb
+            && crate::machine_catalog::caps(self.send.model)
+                .is_some_and(stencilcraft_machine::is_serial_gcode)
+        {
+            return HardwareCommand::SerialDevices {
+                model: Some(self.send.model.to_string()),
+            };
+        }
         match self.send.connection_mode {
             MakeConnection::Usb => HardwareCommand::Devices,
             MakeConnection::BluetoothLe => HardwareCommand::BluetoothDevices,

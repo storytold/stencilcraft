@@ -32,7 +32,16 @@ Job-level fields: origin offset, end feed, orientation (`landscape`), loaded
 `media_id`, `bbox_only` (placement preview). `CutSettings::to_job` builds the
 single-operation job the desktop app and the first CLI used.
 
-### `Capabilities` (`capabilities.rs`, data in `crates/machine/machines.toml`)
+### Capabilities (`capabilities.rs`, data in `crates/machine/machines.toml`)
+
+The shared built-in table lives in craft-libs. StencilCraft layers its own
+experimental profiles on top from `crates/machine/machines-extra.toml`:
+`stencilcraft_machine::registry()` returns the shared catalog with those rows
+appended (`registry_error()` reports a bad table), and every app/engine/CLI/MCP
+lookup goes through it. `crates/machine/machines.toml` remains an exact copy of
+the pinned catalog for the Linux access script. The current app-owned row is
+`loklik-icraft` (Grbl G-code Z-axis blade over USB serial; see
+[machine.md](machine.md#loklik-icraft-experimental)).
 
 One row per machine: `protocol`, desktop setup/Make metadata (`stock_surface`:
 `sheet` (default) / `roller-carrier` / `work-area`; optional `preparation_mat_group`
@@ -86,6 +95,7 @@ trait Protocol {
 | `hpgl` | `HpglProtocol` (HP-GL / HP-GL/2 `IN SP PU PD` subset) | Roland, USCutter, Vinyl Express, many Chinese plotters | stream |
 | `dmpl` | `DmplProtocol` (experimental) | DMPL cutters | stream |
 | `gcode` | `GcodeProtocol` (Grbl) | lasers, knife/pen CNCs | send-response with `ok` acks, error → `M5` + abort; `?` status, `!`/`~` pause/resume, `0x18` cancel |
+| `gcode` (iCraft profile) | `stencilcraft_machine::icraft` (app-owned, using `craft-gcode` Grbl helpers and `craft-plotter` program framing) | LOKLiK iCraft | validate, raise blade `G0 Z0`, rapid, plunge, cut, retract; send-response with `ok` acks, error → `G0 Z0` + `M5` + abort; `?` status, `!`/`~` pause/resume, `0x18` cancel. Experimental; kept app-side because the profile is unverified and no craft-libs rev bump belongs in this change. |
 | `export-only`, `unsupported` | `UnsupportedProtocol` | Curio, Cricut | never encodes or sends |
 
 Placeholders for further languages (Roland CAMM-GL III extensions, Summa DM/PL,
@@ -123,7 +133,7 @@ never sends a byte.
 | Spec | Type | Feature | Notes |
 |---|---|---|---|
 | `usb`, `usb:BUS-ADDR` | `UsbTransport` | `usb` | `nusb` 0.2 (MIT OR Apache-2.0): bulk OUT/IN on interface 0, kernel driver detached, 5 s timeouts. Not yet exercised on hardware. |
-| `/dev/ttyUSB0[@BAUD]`, `serial:COM3` | `SerialTransport` | `serial` | USB-CDC (Grbl/Marlin boards, many plotters), RS-232, OS-paired Bluetooth RFCOMM ports |
+| `/dev/ttyUSB0[@BAUD]`, `serial:COM3`, `serial:COM3@115200` | `SerialTransport` | `serial` | USB-serial (Grbl/Marlin boards, iCraft at 115200), RS-232, OS-paired Bluetooth RFCOMM ports. Desktop builds enable `serial` by default; `hardware.serial_devices` lists USB serial ports without opening them. |
 | `tcp:HOST:PORT`, `tcp://HOST:PORT` (StencilCraft's `transport_spec`) | `TcpTransport` | — | raw sockets (port 9100 print servers, serial-to-Ethernet bridges, Grbl over Wi-Fi) |
 | `file:PATH`, `stdout` | `FileTransport` | — | spool; not interactive |
 | — | `MockTransport`, `RecordingTransport` | — | scripted replies / dry-run capture for tests |
@@ -259,7 +269,10 @@ cloud app, and needs an owner decision and legal review first.
 ## Surfaces
 
 - CLI: `stencilcraft-cli machines [--json] [--machines FILE] [show ID]`,
-  `devices [--status] [--probe DEV]`, `cut --model ID [--machines FILE] [--out FILE] [--device DEV] …`.
+  `devices [--status] [--probe DEV]` (with `--features usb,serial` for USB and USB serial),
+  `cut --model ID [--machines FILE] [--out FILE] [--device DEV] …`.
 - MCP: `machines_list`, `machine_capabilities`, `machine_dry_run` (`docs/mcp.md`).
-- Desktop: the existing `Model` enum + `encode_cut` preview keep working; UI
-  wiring for the registry is left to the UI owner (command names above).
+- Desktop: `stencilcraft-machine::registry()` for the catalog, `machine_catalog.rs` for
+  profile selection/preparation, and the Send tab's USB path uses `SerialDevices` when
+  a serial G-code profile is selected. The existing `Model` enum + `encode_cut` preview
+  keep working for the shared catalog models.

@@ -513,9 +513,11 @@ the recent-files list, as File › Open and Save do.
 ## Cutting machines
 
 `machines_list` returns every row from the shared
-[`craft-machine` registry](machine-architecture.md#parts), including Cricut slots marked `unsupported`;
+[`craft-machine` registry](machine-architecture.md#parts) plus StencilCraft's
+app-owned experimental profiles (currently `loklik-icraft`), including Cricut slots marked `unsupported`;
 `machine_capabilities` returns one. Force/speed are in the machine's own units
-(`force.unit` / `speed.unit`). `machine_dry_run` encodes the
+(`force.unit` / `speed.unit`; the iCraft uses 0.01 mm blade plunge and mm/s).
+`machine_dry_run` encodes the
 current document for one model and returns the transcript (first 5000 commands; `truncated`
 says if there were more); with `path` it also writes the exact byte stream (HP-GL/DMPL files
 for a spooler, for example). Every value is validated against the model: an out-of-range
@@ -607,10 +609,17 @@ On the desktop control socket, send each hardware command as a standalone reques
 The editor must accept a job before the frame timeout. A request that times out before acceptance cannot start later. An accepted job uses the document as it appeared at acceptance and runs on the connection thread. Wait for its final reply, which can take longer than the frame timeout. The editor checks for cancellation before dispatch and again before submitting the job to the driver. Once submitted, cancellation can stop the wait but cannot guarantee that the cutter will stop moving. If the client disconnects, check the cutter before retrying. Linux paired-device inventory needs no editor frame.
 
 `hardware.devices` enumerates connected cutter-vendor USB descriptors.
+`hardware.serial_devices` (optional `model`) enumerates USB serial ports without opening
+them, as `location` values like `serial:COM11@115200`; when `model` names a serial
+G-code profile such as `loklik-icraft`, each entry carries that model so it can be
+selected. The iCraft's bridge chip id is not published, so all USB serial ports are
+listed as candidates.
 `hardware.cut` takes `model` (catalog id), `location` (from discovery, or `tcp://HOST:PORT` for a network plotter), `mat`,
 `force`, `speed`, optional AutoBlade `depth` (0–10), `tool`, `draw`, `holder`, `passes`, `mirror`, optional `bluetooth` ({`address`, `channel`, `ble`}, BLE on Linux and macOS, or experimental Classic RFCOMM on Linux), and `send` (defaults false). Matless jobs are bounded by the document board size. False validates visible document
 paths; **true physically submits the cut**. These commands do not change document
-history. USB requires the engine `usb` feature (enabled by the desktop).
+history. USB requires the engine `usb` feature (enabled by the desktop); USB serial
+sends (`location` starting `serial:`) require the `serial` feature (also enabled by the
+desktop) and are accepted for serial G-code profiles such as `loklik-icraft`.
 
 A network `location` needs no discovery and no build feature: `send: true` connects to that
 host and port and writes the job, giving up after five seconds without an answer. It is for

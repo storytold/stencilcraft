@@ -3,7 +3,7 @@
 //! stencilcraft-machine --test golden`, then review the diff by hand.
 
 use stencilcraft_machine::{
-    Capabilities, CutSettings, DeviceRegistry, Media, PlotOptions, dry_run,
+    Capabilities, CutSettings, Media, PlotOptions, dry_run, registry, registry_error,
 };
 
 fn design() -> Vec<Vec<(f64, f64)>> {
@@ -39,12 +39,12 @@ fn transcript(caps: &Capabilities, media: &Media) -> String {
 
 #[test]
 fn every_machine_matches_its_golden_transcript() {
-    assert!(DeviceRegistry::builtin_error().is_none());
+    assert!(registry_error().is_none());
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
     let update = std::env::var_os("UPDATE_GOLDEN").is_some();
     let media = Media::by_id(102).unwrap();
     let mut mismatches = Vec::new();
-    for caps in DeviceRegistry::builtin().machines() {
+    for caps in registry().machines() {
         let path = dir.join(format!("{}.txt", caps.id));
         let actual = transcript(caps, &media);
         if update {

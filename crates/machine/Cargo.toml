@@ -7,8 +7,10 @@ license.workspace = true
 description = "StencilCraft geometry adapter and browser diagnostics for craft-machine"
 
 [dependencies]
+craft-gcode = { workspace = true }
 craft-machine = { workspace = true }
 stencilcraft-geom = { workspace = true }
+serialport = { version = "4", optional = true, default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { version = "0.2", optional = true }
@@ -20,7 +22,7 @@ web-sys = { version = "0.3", optional = true, features = [
 [features]
 default = []
 bluetooth = ["craft-machine/bluetooth"]
-serial = ["craft-machine/serial"]
+serial = ["craft-machine/serial", "dep:serialport"]
 usb = ["craft-machine/usb"]
 # Browser transports also need --cfg=web_sys_unstable_apis.
 webusb = ["craft-machine/webusb"]

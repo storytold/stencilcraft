@@ -7611,11 +7611,20 @@ impl StencilApp {
                             })
                             .collect();
                         self.send.device.clear();
+                        let serial_candidates = machine_catalog::caps(self.send.model)
+                            .is_some_and(stencilcraft_machine::is_serial_gcode);
                         let unsupported: Vec<_> = devices.iter().filter(|d| d["model"].is_null()).map(|d| format!("{}: direct cutting unsupported; export SVG for the manufacturer software.", d["product"].as_str().unwrap_or("Unknown USB cutter"))).collect();
-                        self.send.summary = Some(vec![format!(
-                            "{} recognized cutters. Select your cutter below.",
-                            self.send.devices.len()
-                        )]);
+                        self.send.summary = Some(vec![if serial_candidates {
+                            format!(
+                                "{} USB serial port(s) found. Select the port connected to the machine.",
+                                self.send.devices.len()
+                            )
+                        } else {
+                            format!(
+                                "{} recognized cutters. Select your cutter below.",
+                                self.send.devices.len()
+                            )
+                        }]);
                         if let Some(summary) = &mut self.send.summary {
                             summary.extend(unsupported);
                         }
@@ -7783,13 +7792,20 @@ impl StencilApp {
             });
         } else {
             let command = self.discovery_command();
-            let label = match self.send.connection_mode {
-                MakeConnection::BluetoothClassic => "Find paired Classic cutters",
-                MakeConnection::BluetoothLe if cfg!(target_os = "linux") => {
-                    "Find paired Bluetooth cutters"
+            let serial_candidates = self.send.connection_mode == MakeConnection::Usb
+                && machine_catalog::caps(self.send.model)
+                    .is_some_and(stencilcraft_machine::is_serial_gcode);
+            let label = if serial_candidates {
+                "Find USB serial ports"
+            } else {
+                match self.send.connection_mode {
+                    MakeConnection::BluetoothClassic => "Find paired Classic cutters",
+                    MakeConnection::BluetoothLe if cfg!(target_os = "linux") => {
+                        "Find paired Bluetooth cutters"
+                    }
+                    MakeConnection::BluetoothLe => "Find Bluetooth cutters",
+                    MakeConnection::Usb => "Find USB cutters",
                 }
-                MakeConnection::BluetoothLe => "Find Bluetooth cutters",
-                MakeConnection::Usb => "Find USB cutters",
             };
             if Button::new(i18n::t(label))
                 .id_salt("send-find")
@@ -7973,6 +7989,7 @@ impl StencilApp {
                     stencilcraft_machine::ToolKind::DeepCutBlade,
                     "Deep-cut blade",
                 ),
+                (stencilcraft_machine::ToolKind::DragBlade, "Drag blade"),
                 (stencilcraft_machine::ToolKind::Pen, "Pen"),
             ] {
                 if caps.tools.contains(&tool)
@@ -8140,7 +8157,7 @@ impl StencilApp {
         out.push(format!(
             "{} commands, {} bytes for {}",
             program.commands.len(),
-            program.to_stream().len(),
+            stencilcraft_machine::program_bytes(caps, &program).len(),
             caps.name,
         ));
         if let Some((sd, sr, ed, er)) = program.bbox_mm {

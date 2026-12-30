@@ -5,7 +5,7 @@ explicitly, sends them. It covers the Silhouette/Graphtec family that speaks the
 ASCII GP-GL dialect over USB (vendor `0b4d`, plus `3844` for the CAMEO 5 Alpha
 line), professional Graphtec CE cutters, and any HP-GL or DMPL sign cutter (Roland,
 USCutter, Vinyl Express, …), and Grbl G-code lasers/knife CNCs. Linux and macOS also support Bluetooth LE; Windows has an opt-in preview; Linux adds experimental Bluetooth Classic RFCOMM. Cricut machines
-have registry slots but are export-only — see [Cricut](#cricut). The driver
+have registry slots but are export-only — see [Cricut](#cricut). The LOKLiK iCraft is an experimental G-code blade profile over USB serial — see [LOKLiK iCraft](#loklik-icraft-experimental). The driver
 architecture (CutJob, Capabilities, Protocol, Transport, DeviceRegistry) is in
 [`machine-architecture.md`](machine-architecture.md).
 
@@ -78,6 +78,7 @@ device steps; "panel" means the encoder never sends them.
 | `generic-dmpl` | DMPL cutters (experimental) | dmpl | — | `--media-size` | 1 | panel | panel | — |
 | `grbl-laser` | Grbl laser / knife CNC | gcode | — | `--media-size` | 1 | S 0–1000 | 1–60000 mm/min | — |
 | `cricut-*` (7 rows) | Joy, Joy Xtra, Explore Air 2, Explore 3, Maker, Maker 3, Venture | unsupported | ? | public widths, unverified | | — | — | yes |
+| `loklik-icraft` | LOKLiK iCraft (experimental) | gcode (Z blade) | USB serial 115200 | 330 × stock size | 1 | 1–100 (0.01 mm plunge) | 1–50 mm/s | no |
 
 \* community estimate. Published maximum force: CAMEO 3 210 gf, CAMEO 4 line
 5 kg (vendor marketing), CE7000 450 gf; every other figure is unknown.
@@ -231,16 +232,16 @@ run `--bbox` first to see where the job lands.
 |---|---|---|
 | `RecordingTransport` | — | dry run: captures the exact bytes |
 | `MockTransport` | — | scripted replies, for tests/simulation |
-| `SerialTransport` | `serial` | tty/COM devices, OS-paired Bluetooth rfcomm ports |
+| `SerialTransport` | `serial` | tty/COM/USB-serial devices, OS-paired Bluetooth rfcomm ports. Included in desktop builds by default and used by the experimental LOKLiK iCraft Grbl profile. |
 | `UsbTransport` | `usb` | `nusb` 0.2 (MIT OR Apache-2.0, pure Rust): bulk OUT/IN on interface 0, kernel driver detached, 5 s timeouts. Implemented, not yet exercised on real hardware by us. |
 | Bluetooth | LE and Classic RFCOMM | Linux BLE paired-device discovery and firmware/status queries plus blade-up movement verified on Cameo 4; Classic firmware and status queries verified on Cameo 4 with intermittent reconnects. Cutting remains unverified. macOS BLE (`btleplug`, MIT/Apache-2.0/BSD-3-Clause) discovery, firmware/status/tool queries and a completed Test Cut verified on Cameo 5; the cut's scale and origin were wrong (#211). The Windows WinRT backend awaits physical verification. |
 
 CLI:
 
 - `stencilcraft-cli machines [--json]` — the catalog.
-- `stencilcraft-cli devices [--status]` (`--features usb`) — enumerate cutter-vendor
-  USB devices as `usb:BUS-ADDR VID:PID model`; `--status` sends only the read-only
-  status and version queries.
+- `stencilcraft-cli devices [--status] [--features usb,serial]` — enumerate
+  cutter-vendor USB devices and USB serial ports as descriptors; `--status` sends
+  only read-only status queries (Silhouette status/version or Grbl `?`).
 - `stencilcraft-cli cut --in FILE --model ID [options]` — dry run; `--out FILE`
   writes the stream; `--device usb[:BUS-ADDR]`, `--device /dev/ttyUSB0` or
   `--device tcp://HOST:PORT` performs the real send (the deliberate step; USB and serial
@@ -316,6 +317,74 @@ Source dimensions, usable cut areas, and load types are in the manufacturer’s
 and [Venture guide](https://help.cricut.com/hc/en-us/articles/15863937671319-Cricut-Venture-Quick-Start-Guide)
 (see also [Cricut materials and tools](cricut-design-space/materials-and-tools.md)).
 
+## LOKLiK iCraft (experimental)
+
+The `loklik-icraft` profile drives the machine as a Grbl G-code cutter with a Z-axis blade
+carriage. It is **experimental**: the protocol facts come from the public firmware
+evidence cited below, not from hardware validation in StencilCraft. Test on scrap and
+report results on issue #357.
+
+Public evidence (facts only; no GPL source was read or copied):
+
+- The controller is an ESP32-D0WD-V3 running a modified Grbl_ESP32 1.3a build; its boot
+  banner reports `Grbl_ESP32 Ver 1.3a` and `Using machine:LOKLiK_iCraft` at **115200
+  baud** on the USB serial console (<https://jmscnc.com/kilkol> and
+  <https://github.com/revjmoney/loklik-icraft-grbl>, June 2026).
+- It has three TMC2209 axes (X carriage, Y feed rollers, Z blade carriage). The blade is
+  controlled by Z: `Z0` is blade up and a negative Z plunges against the spring holder;
+  cutting pressure is Z plunge. X/Y travel limits and the factory tune are in the public
+  pin map (X max travel 330 mm, Y feed continuous or stock length, max rates 5000/3000
+  mm/min). Grbl v1.1 line replies (`ok`, `error:<n>`, `ALARM:<n>`) and real-time bytes
+  (`?` status, `!` hold, `~` resume, Ctrl-X reset) are documented at
+  <https://github.com/gnea/grbl/wiki/Grbl-v1.1-Interface>.
+- The vendor's USB-serial bridge chip id is **not published**, so StencilCraft does not
+  claim a USB VID:PID. With the iCraft selected, the Send tab's **Find USB serial
+  ports** lists every USB serial port as a candidate; choose the port connected to the
+  iCraft. On Linux the user needs read/write access to that port (for example membership
+  of the `dialout` or `uucp` group, or a udev rule for the bridge).
+
+Profile and command mapping (app-owned in `crates/machine/machines-extra.toml` and
+`crates/machine/src/icraft.rs`):
+
+- `id = "loklik-icraft"`, protocol `gcode`, `support = "experimental"`,
+  `stock_surface = "work-area"`, `roll_feed = true`, one holder, tools drag blade and
+  pen, cut width 330 mm. Matless length follows the page/stock size. Closed-contour
+  software overcut, passes, cut order, mirror and weld use the shared job layer;
+  line-segment overcut is refused.
+- **Pressure** is 1–100 steps of **0.01 mm blade plunge** (default 10 = 0.10 mm), sent as
+  `Z-<plunge>` with a 300 mm/min plunge feed. **Speed** is 1–50 **mm/s** (default 5), sent
+  as `F<mm/min>` (speed × 60).
+- Lines end with CRLF (`\r\n`), which the iCraft's modified Grbl_ESP32 firmware
+  requires for acknowledgements; a bare-LF line receives no `ok` and the send waits.
+- The emitted program starts `G21`, `G90`, `G17`, `M5`, `G0 Z0`. Each contour (each pass)
+  raises the blade `G0 Z0`, rapids in XY `G0 X… Y…`, plunges `G1 Z-… F300`, cuts with
+  `G1 X… Y… F…`, and retracts `G0 Z0`; it ends `G0 Z0` and `M5`. Coordinates are
+  millimetres with the Y axis flipped as in the shared G-code encoder. An interactive
+  send waits for `ok` after each line; a rejection or missing reply stops the stream and
+  sends `G0 Z0` then `M5` to raise the blade and turn the output off.
+- **Check status** queries the port with Grbl `?` without moving anything. In the Send
+  tab, choosing an iCraft and a listed port enables **Validate USB cut** and **Send cut
+  to selected USB cutter**. `Save plot data…` writes the same G-code bytes for an
+  offline transfer.
+- **Not implemented:** Bluetooth (the profile has `bluetooth = false`; the firmware has
+  vendor Bluetooth settings, but no public GATT/RFCOMM description), automatic
+  zeroing/touch-off (set the work origin and blade height on the machine or with your
+  sender before cutting), and model-specific pressure/feed calibration. StencilCraft
+  does not auto-home or auto-unlock (`$H`/`$X`); if the controller reports an alarm,
+  clear it on the machine or with a sender first. Hosted hardware validation is pending.
+
+CLI:
+
+```sh
+# Dry run; prints the G-code transcript (default pressure 10, speed 5).
+stencilcraft-cli cut --in design.stencilcraft --model loklik-icraft
+stencilcraft-cli cut --in design.stencilcraft --model loklik-icraft --force 25 --speed 10
+# List USB serial ports and ask each for Grbl status (needs --features usb,serial).
+stencilcraft-cli devices --status
+# Real send over a USB serial port (needs --features serial).
+stencilcraft-cli cut --in design.stencilcraft --model loklik-icraft --device serial:COM11@115200
+```
+
 ## Cricut
 
 **Not implemented, deliberately.** Cricut machines (Joy, Explore, Maker, Venture…)
@@ -340,6 +409,8 @@ only; plotters get force/speed from the panel.
 ## Not yet implemented
 
 - Bluetooth transport (see above); USB tested only against `MockTransport`.
+- LOKLiK iCraft hardware validation, Bluetooth transport, touch-off zeroing and
+  pressure calibration; the experimental profile uses USB serial at 115200 baud.
 - Curio and Graphtec CE USB ids; Graphtec CE force/speed over GP-GL.
 - Mat-free cutting strategy (pressure relief beyond the cut-order sort).
 - Choosing the start point of closed contours (the speed order only reorders paths).

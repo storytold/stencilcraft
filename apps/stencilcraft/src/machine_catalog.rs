@@ -10,12 +10,10 @@ use eframe::egui;
 use stencilcraft_engine::Command;
 
 pub const DESIGN_ONLY: &str = "design-only";
-use stencilcraft_machine::{
-    Capabilities, DeviceRegistry, MakeConnection, MakeExport, StockSurface,
-};
+use stencilcraft_machine::{Capabilities, MakeConnection, MakeExport, StockSurface};
 
 pub fn caps(id: &str) -> Option<&'static Capabilities> {
-    DeviceRegistry::builtin().by_id(id)
+    stencilcraft_machine::registry().by_id(id)
 }
 
 /// Why the selected machine cannot use an operation's focus offset, or `None` when it can.
@@ -34,7 +32,7 @@ pub fn focus_unsupported(id: &str) -> Option<String> {
 pub fn entries() -> Vec<Entry<&'static str>> {
     std::iter::once(Entry::new(DESIGN_ONLY, i18n::t("Design only")))
         .chain(
-            DeviceRegistry::builtin()
+            stencilcraft_machine::registry()
                 .machines()
                 .iter()
                 .map(|machine| Entry::new(machine.id.as_str(), machine.name.clone())),
@@ -59,10 +57,17 @@ pub fn connection_supported(machine: &Capabilities, mode: MakeConnection) -> boo
         && machine.make_connections.contains(&mode)
         && match mode {
             MakeConnection::Usb => {
-                cfg!(all(
-                    feature = "usb",
-                    not(any(target_arch = "wasm32", target_os = "freebsd"))
-                )) && machine.usb_ids().is_some()
+                if stencilcraft_machine::is_serial_gcode(machine) {
+                    cfg!(all(
+                        feature = "serial",
+                        not(any(target_arch = "wasm32", target_os = "freebsd"))
+                    ))
+                } else {
+                    cfg!(all(
+                        feature = "usb",
+                        not(any(target_arch = "wasm32", target_os = "freebsd"))
+                    )) && machine.usb_ids().is_some()
+                }
             }
             MakeConnection::BluetoothLe => {
                 stencilcraft_engine::hardware::bluetooth_le_available()
@@ -472,7 +477,7 @@ mod tests {
 
     #[test]
     fn a_new_model_can_reuse_mats_without_inheriting_a_direct_transport() {
-        let catalog = DeviceRegistry::from_toml(
+        let catalog = stencilcraft_machine::DeviceRegistry::from_toml(
             r#"
             [[machine]]
             id = "custom-device"
@@ -499,7 +504,7 @@ mod tests {
 
     #[test]
     fn every_declared_preparation_group_has_usable_carriers() {
-        for profile in DeviceRegistry::builtin().machines() {
+        for profile in stencilcraft_machine::registry().machines() {
             if profile.preparation_mat_group.is_some() {
                 let mats = mats_for_profile(profile);
                 assert!(!mats.is_empty(), "{}", profile.id);
@@ -843,5 +848,57 @@ mod tests {
         .expect("utf8 full svg");
         assert!(full_svg.contains("VisibleCut"));
         assert!(full_svg.contains("HiddenCut"));
+    }
+
+    #[cfg(all(feature = "serial", not(target_arch = "wasm32")))]
+    #[test]
+    fn icraft_is_direct_over_usb_serial_and_selects_a_listed_port() {
+        use stencilcraft_engine::HardwareCommand;
+        let profile = caps("loklik-icraft").expect("iCraft profile");
+        assert!(profile.make_connections.contains(&MakeConnection::Usb));
+        assert!(connection_supported(profile, MakeConnection::Usb));
+        assert!(direct(profile));
+        let mut app = StencilApp::new(None);
+        app.select_machine("loklik-icraft");
+        assert_eq!(app.send.model, "loklik-icraft");
+        app.send.connection_mode = MakeConnection::Usb;
+        assert!(matches!(
+            app.discovery_command(),
+            HardwareCommand::SerialDevices {
+                model: Some(ref model)
+            } if model == "loklik-icraft"
+        ));
+        assert!(!app.cutter_chosen());
+        let port = "serial:COM11@115200";
+        app.send.devices.push((
+            port.into(),
+            "loklik-icraft".into(),
+            "USB serial port".into(),
+        ));
+        app.send.device = port.into();
+        assert!(app.cutter_chosen());
+        let HardwareCommand::Cut {
+            model,
+            location,
+            force,
+            speed,
+            ..
+        } = app.cut_command(false)
+        else {
+            panic!("expected a cut command");
+        };
+        assert_eq!(model, "loklik-icraft");
+        assert_eq!(location, port);
+        assert_eq!((force, speed), (10, 5));
+
+        app.run_command(Command::ShapeAddRect {
+            x: 10.0,
+            y: 10.0,
+            width: 20.0,
+            height: 10.0,
+        });
+        let summary = app.encode_send_summary().join("\n");
+        assert!(summary.contains("G1 Z-0.1 F300"), "{summary}");
+        assert!(summary.contains("F300"), "{summary}");
     }
 }

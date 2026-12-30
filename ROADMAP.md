@@ -16,7 +16,7 @@ edits shapes, previews kerf, saves/opens `.stencilcraft`.
 | Editing tools | working foundation | VectorCraft-backed ellipse, polygon, star, transforms, Pathfinder, alignment/distribution and journal-based undo/redo; StencilCraft retains its millimetre document metadata |
 | UI | working | Craft-suite desktop shell (`AppShell`, `TitleBar`, `MenuBar`, `OptionsBar`, `ToolRail`, `Rulers`, `BezierOverlay`, `PenDraft`), canvas pan/zoom with Fit (F) and Center (C), layers & objects panel, click/box/lasso multi-select, Pathfinder, cached compensated kerf preview, persisted settings |
 | Agent surface | working | CLI `run`/MCP tools and legacy JSON-lines control; desktop `--control` drives the visible document; shared bounded JSON-RPC and MCP session envelopes |
-| Machine control | preliminary | 32-model catalog (Silhouette/Graphtec, Graphtec CE, generic GP-GL/HP-GL/DMPL), limit-checked encoders, `nusb` USB, Bluetooth LE on Linux (BlueZ) and macOS (CoreBluetooth) and Linux Bluetooth Classic; Cameo 4 BLE firmware/status and blade-up movement verified on Linux, Cameo 5 BLE queries and a completed Test Cut verified on macOS, cut scale and origin wrong (#211) (docs/machine.md) |
+| Machine control | preliminary | shared catalog plus app-owned experimental LOKLiK iCraft (Grbl_ESP32 G-code over USB serial, Z-axis blade), limit-checked encoders, `nusb` USB, Bluetooth LE on Linux (BlueZ) and macOS (CoreBluetooth) and Linux Bluetooth Classic; Cameo 4 BLE firmware/status and blade-up movement verified on Linux, Cameo 5 BLE queries and a completed Test Cut verified on macOS, cut scale and origin wrong (#211); iCraft hardware validation pending (docs/machine.md) |
 | Craft-libs & parity | integrated | `craft-ui`, `craft-theme`, `craft-window`, `craft-settings`, `craft-atomic` integrated across desktop app; design aligns with VectorCraft and laser/vinyl prep suites |
 | Platforms | preliminary | desktop native OK; WASM editor preview with browser file import and download |
 
@@ -45,7 +45,8 @@ edits shapes, previews kerf, saves/opens `.stencilcraft`.
 3. Kerf: sweep-based offset for self-intersecting contours; nesting depth is counted now,
    but containment still tests flattened vertices.
 4. Bridge generation prototype (M3 early): algorithm notes in `docs/bridges.md`.
-5. G-code profiles: material/machine presets, separate first/last pass, Z knife mode.
+5. G-code profiles: material/machine presets, separate first/last pass, general Z knife mode
+   (beyond the experimental iCraft direct profile).
 6. Machine control (docs/machine.md): hardware validation of the USB transport and the
    registration-mark session, Bluetooth cutting and Classic validation, mat-free path sorting for
    knife-pressure relief.
@@ -102,6 +103,12 @@ Completed items should be marked here only when behavior is usable end-to-end.
 
 ## Progress log
 
+- 2026-12-29 — Experimental LOKLiK iCraft support (#357): app-owned profile
+  `loklik-icraft` (Grbl G-code over USB serial at 115200 baud, Z-axis blade: pressure
+  is 0.01–1.00 mm plunge, speed 1–50 mm/s sent as `F` mm/min), USB serial candidate
+  discovery in the Send tab and `hardware.serial_devices`, Grbl `?` status, serial
+  sends in desktop/CLI/engine, dry-run and golden transcript, and tests. Not yet
+  verified on hardware; Bluetooth is not implemented. Measured by unit/CLI/MCP tests.
 - 2026-12-24 — Tools › Barcode and QR code places Code 128 or QR artwork in one undo step
   (#338). The `generate_barcode` MCP tool and `generate.barcode` command use the same
   geometry. Adjacent dark modules share a contour so the cutter skips internal edges.

@@ -1,0 +1,29 @@
+# StencilCraft machine profiles layered on top of the shared craft-machine
+# catalog in `machines.toml` (which stays an exact copy of the pinned
+# craft-machine table). Same row shape as `machines.toml`; loaded with
+# `DeviceRegistry::with_overrides`. See docs/machine.md.
+
+# ------------------------------------------------------------- LOKLiK iCraft
+# Experimental. Public evidence shows the controller runs Grbl_ESP32 1.3a
+# (machine name LOKLiK_iCraft) and talks G-code over USB serial at 115200 baud.
+# The X/Y axes move the carriage/feed rollers and Z lifts the blade carriage:
+# Z 0 is blade up, a negative Z plunges (pressure comes from the spring holder).
+# Not yet verified on hardware by StencilCraft.
+[[machine]]
+id = "loklik-icraft"
+name = "LOKLiK iCraft"
+vendor = "LOKLiK"
+protocol = "gcode"
+support = "experimental"
+stock_surface = "work-area"
+make_connections = ["usb"]
+firmware = "LOKLiK_iCraft"
+cut_width_mm = 330.0
+roll_feed = true
+tool_holders = 1
+tools = ["drag-blade", "pen"]
+force = { min = 1, max = 100, unit = "0.01 mm blade plunge" }
+speed = { min = 1, max = 50, unit = "mm/s" }
+bluetooth = false
+overcut = false
+notes = "Experimental: Grbl_ESP32 G-code over USB serial at 115200 baud, not yet hardware-verified here. Z lifts the blade (Z0 = up; negative plunges): Pressure 1-100 is 0.01-1.00 mm of blade plunge and Speed 1-50 is mm/s, sent as F mm/min. Find USB serial ports in the Send tab and pick the port connected to the machine; the USB serial chip id is not published, so ports are listed as candidates. Matless length follows the page/stock size. Bluetooth is not implemented."

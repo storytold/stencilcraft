@@ -205,11 +205,16 @@ recomputes and round-trips so a kerf build is always present in tests).
 ## Platforms
 
 - **macOS/Windows**: plain `cargo`, no system dependencies. Default macOS desktop builds
-  include Bluetooth LE through CoreBluetooth.
-- **Linux**: default desktop builds include Bluetooth and need `pkg-config` and
+  include Bluetooth LE through CoreBluetooth. Default desktop builds enable the `usb`,
+  `bluetooth` and `serial` features (USB serial is used by the experimental LOKLiK
+  iCraft profile; on Windows it needs no driver install for the OS serial port).
+- **Linux**: default desktop builds include Bluetooth and serial and need `pkg-config` and
   the D-Bus development headers (`libdbus-1-dev` on Debian/Ubuntu). To build the
   desktop without Bluetooth, use `cargo build -p stencilcraft --no-default-features
-  --features usb`.
+  --features usb,serial`. For a direct iCraft serial send the user must be able to open
+  `/dev/ttyUSB*` or `/dev/ttyACM*` (for example be in the `dialout` or `uucp` group).
+  CLI `devices --status` needs `--features usb,serial`; CLI serial sends need
+  `--features serial`.
 - **Browser preview** — Install the wasm32-unknown-unknown target and Trunk, then
   run `trunk serve --locked` in `apps/stencilcraft`. See the
   [hosting notes](../packaging/web/README.md) for packaging and browser requirements.

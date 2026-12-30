@@ -564,6 +564,7 @@ impl StencilApp {
 fn plot_extension(protocol: stencilcraft_machine::ProtocolId) -> &'static str {
     match protocol {
         stencilcraft_machine::ProtocolId::Hpgl => "plt",
+        stencilcraft_machine::ProtocolId::Gcode => "gcode",
         _ => "bin",
     }
 }

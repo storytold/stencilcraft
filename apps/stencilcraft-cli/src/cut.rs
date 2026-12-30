@@ -12,7 +12,7 @@ use stencilcraft_geom as geom;
 use stencilcraft_machine as machine;
 use stencilcraft_machine::{
     Capabilities, CutJob, CutOrder, CutProgram, CutSettings, DeviceRegistry, LayerPaths,
-    LayerSettings, MachineDriver, Mat, Media, PlotOptions, Registration, ToolKind,
+    LayerSettings, Mat, Media, PlotOptions, Registration, ToolKind,
 };
 
 /// Errors from the cut subcommand; printed to stderr as the process message.
@@ -203,16 +203,14 @@ fn pair(flag: &str, v: &str, sep: char) -> Result<(f64, f64), CutError> {
 
 /// The built-in registry, plus a user table when given.
 pub fn registry(machines_file: Option<&str>) -> Result<DeviceRegistry, CutError> {
-    if let Some(e) = DeviceRegistry::builtin_error() {
+    if let Some(e) = machine::registry_error() {
         return Err(user(e));
     }
     match machines_file {
-        None => Ok(DeviceRegistry::builtin().clone()),
+        None => Ok(machine::registry().clone()),
         Some(path) => {
             let text = std::fs::read_to_string(path).map_err(|e| user(format!("{path}: {e}")))?;
-            DeviceRegistry::builtin()
-                .with_overrides(&text)
-                .map_err(user)
+            machine::registry().with_overrides(&text).map_err(user)
         }
     }
 }
@@ -340,19 +338,17 @@ pub fn run(req: &CutRequest, doc: &Document) -> Result<Vec<String>, CutError> {
     let (program, media, job, caps) = encode(req, doc)?;
     let mut out = header(&program, &media, &caps, &job);
     if let Some(path) = &req.out {
-        stencilcraft_import::write_export(path, program.to_stream())
+        let stream = machine::program_bytes(&caps, &program);
+        stencilcraft_import::write_export(path, stream.clone())
             .map_err(|e| user(format!("{path}: {e}")))?;
-        out.push(format!(
-            "wrote {} bytes to {path}",
-            program.to_stream().len()
-        ));
+        out.push(format!("wrote {} bytes to {path}", stream.len()));
     }
     if let Some(device) = &req.device {
         // The deliberate hardware step: the driver validates again before sending.
         let transport = machine::transport_spec(device)
             .and_then(|spec| spec.open())
             .map_err(user)?;
-        let mut driver = MachineDriver::new(caps, transport);
+        let mut driver = machine::Driver::new(caps, transport);
         let mut wait = || std::thread::sleep(core::time::Duration::from_millis(2000));
         let report = driver
             .send(&job, &mut machine::WaitFn(&mut wait))
@@ -373,7 +369,7 @@ fn header(program: &CutProgram, media: &Media, caps: &Capabilities, job: &CutJob
     let mut out = vec![format!(
         "dry run: encoded {} commands (~{} bytes) for {} [{}]",
         program.commands.len(),
-        program.to_stream().len(),
+        machine::program_bytes(caps, program).len(),
         caps.name,
         caps.protocol.id()
     )];
@@ -571,14 +567,25 @@ pub fn devices_command(args: &[String]) -> Result<(), String> {
         );
         return Ok(());
     }
-    usb_devices(&reg, args.iter().any(|a| a == "--status"))
+    let status = args.iter().any(|a| a == "--status");
+    let mut listed = false;
+    usb_devices(&reg, status, &mut listed)?;
+    serial_devices(status, &mut listed)?;
+    if !listed {
+        return Err(
+            "devices needs USB or serial support: cargo run -p stencilcraft-cli --features usb,serial -- devices"
+                .to_string(),
+        );
+    }
+    Ok(())
 }
 
 #[cfg(all(
     feature = "usb",
     not(any(target_arch = "wasm32", target_os = "freebsd"))
 ))]
-fn usb_devices(reg: &DeviceRegistry, status: bool) -> Result<(), String> {
+fn usb_devices(reg: &DeviceRegistry, status: bool, listed: &mut bool) -> Result<(), String> {
+    *listed = true;
     let all = machine::list_usb_devices().map_err(|e| e.to_string())?;
     if all.is_empty() {
         println!("no cutter-vendor USB devices found");
@@ -597,7 +604,7 @@ fn usb_devices(reg: &DeviceRegistry, status: bool) -> Result<(), String> {
             let t = machine::TransportSpec::Usb(Some(dev.location.clone()))
                 .open()
                 .map_err(|e| e.to_string())?;
-            let mut driver = MachineDriver::new(caps.clone(), t);
+            let mut driver = machine::Driver::new(caps.clone(), t);
             match driver.status() {
                 Ok(s) => println!("  status: {s:?}"),
                 Err(e) => println!("  status: {e}"),
@@ -611,12 +618,44 @@ fn usb_devices(reg: &DeviceRegistry, status: bool) -> Result<(), String> {
     feature = "usb",
     not(any(target_arch = "wasm32", target_os = "freebsd"))
 )))]
-fn usb_devices(_reg: &DeviceRegistry, _status: bool) -> Result<(), String> {
-    Err(
-        "devices needs USB support: cargo run -p stencilcraft-cli --features usb -- devices \
-         (or probe a port: devices --probe /dev/ttyUSB0)"
-            .to_string(),
-    )
+fn usb_devices(_: &DeviceRegistry, _: bool, _: &mut bool) -> Result<(), String> {
+    Ok(())
+}
+
+/// USB serial ports (such as the LOKLiK iCraft's Grbl_ESP32 console).
+#[cfg(all(feature = "serial", not(target_arch = "wasm32")))]
+fn serial_devices(status: bool, listed: &mut bool) -> Result<(), String> {
+    *listed = true;
+    let all = machine::list_usb_serial_devices().map_err(|e| e.to_string())?;
+    if all.is_empty() {
+        println!("no USB serial devices found");
+    }
+    for dev in all {
+        let location = dev.location(machine::ICRAFT_SERIAL_BAUD);
+        let ids = match (dev.vendor_id, dev.product_id) {
+            (Some(vendor), Some(product)) => format!("{vendor:04x}:{product:04x} "),
+            _ => String::new(),
+        };
+        println!(
+            "{location} {ids}{}",
+            dev.product.as_deref().unwrap_or("USB serial device")
+        );
+        if status {
+            let result = machine::transport_spec(&location)
+                .and_then(|spec| spec.open())
+                .and_then(|mut transport| machine::grbl_status(transport.as_mut()));
+            match result {
+                Ok(found) => println!("  status: {found:?}"),
+                Err(error) => println!("  status: {error}"),
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(all(feature = "serial", not(target_arch = "wasm32"))))]
+fn serial_devices(_: bool, _: &mut bool) -> Result<(), String> {
+    Ok(())
 }
 
 #[cfg(test)]
@@ -693,6 +732,33 @@ mod tests {
         assert_eq!(resolve_media(Some("vinyl")).expect("vinyl").id, 102);
         assert_eq!(resolve_media(Some("102")).expect("by id").id, 102);
         assert!(resolve_media(Some("unobtanium")).is_err());
+    }
+
+    #[test]
+    fn icraft_resolves_and_dry_runs_as_z_axis_blade_gcode() {
+        let reg = registry(None).expect("registry");
+        assert_eq!(
+            resolve_machine(&reg, "loklik-icraft").expect("profile").id,
+            "loklik-icraft"
+        );
+        let req = CutRequest::parse(&args(&[
+            "--in",
+            "a",
+            "--model",
+            "loklik-icraft",
+            "--force",
+            "25",
+            "--speed",
+            "10",
+        ]))
+        .expect("parses");
+        let (program, _, _, caps) = encode(&req, &starter()).expect("encodes");
+        assert_eq!(caps.id, "loklik-icraft");
+        let text = String::from_utf8(program.to_stream()).expect("utf8 gcode");
+        assert!(text.contains("G21"), "{text}");
+        assert!(text.contains("G1 Z-0.25 F300"), "{text}");
+        assert!(text.contains("F600"), "{text}");
+        assert!(!text.contains("M4 S"), "{text}");
     }
 
     #[test]

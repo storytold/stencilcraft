@@ -184,6 +184,27 @@ fn usb_targets(entry: &QueuedJob) -> impl Iterator<Item = (&str, &str)> {
     })
 }
 
+/// The cutter the jobs of `entry` name, for the uncertain-handoff notice: the saved model and
+/// location, or whichever of the two the commands carry.
+fn destination_of(entry: &QueuedJob) -> Option<String> {
+    let (_, command) = entry.jobs.first()?;
+    match command {
+        stencilcraft_engine::HardwareCommand::Cut {
+            location, model, ..
+        } => {
+            let location = location.trim();
+            let model = model.trim();
+            match (location.is_empty(), model.is_empty()) {
+                (false, false) => Some(format!("{model} at {location}")),
+                (true, false) => Some(model.to_owned()),
+                (false, true) => Some(location.to_owned()),
+                (true, true) => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 /// Every job of `queue` in order, each entry repeated as asked.
 pub fn queued_jobs(queue: &[QueuedJob]) -> Vec<(Document, stencilcraft_engine::HardwareCommand)> {
     queue
@@ -537,9 +558,11 @@ impl StencilApp {
                 let rows = entry.jobs.len();
                 let total = rows * usize::from(entry.repeat);
                 if before < total {
+                    let destination =
+                        destination_of(entry).unwrap_or_else(|| "the selected cutter".to_string());
                     lines.push(crate::i18n::fill(
-                        "Sending stopped at row {row} of copy {copy} of {name}. That row was removed from the queue. Check the cutter before adding it again.",
-                        &[("name", &entry.name), ("row", &(entry.row_offset + before % rows + 1).to_string()), ("copy", &(entry.copy_offset + before / rows + 1).to_string())],
+                        "Sending stopped at row {row} of copy {copy} of {name}, bound for {destination}. That row was removed from the queue. Check that cutter before adding it again.",
+                        &[("name", &entry.name), ("row", &(entry.row_offset + before % rows + 1).to_string()), ("copy", &(entry.copy_offset + before / rows + 1).to_string()), ("destination", &destination)],
                     ));
                     break;
                 }
@@ -1081,6 +1104,35 @@ mod tests {
         app.status = "Cutter status".into();
         assert!(app.settle_queue().is_empty());
         assert_eq!(app.status, "Cutter status");
+    }
+
+    #[test]
+    fn the_stopped_row_notice_names_the_cutter_the_row_was_bound_for() {
+        // Two identical cutters: the notice must say which one may hold the interrupted row.
+        for (handed, expected, other) in [(1, "1-1", "1-2"), (2, "1-2", "1-1")] {
+            let mut app = StencilApp::new(None);
+            app.send.model = "cameo-4";
+            app.send.device = "1-1".into();
+            app.send.devices = vec![
+                ("1-1".into(), "cameo-4".into(), "Cameo 4".into()),
+                ("1-2".into(), "cameo-4".into(), "Cameo 4".into()),
+            ];
+            app.send.all_cutters = true;
+            app.engine.doc.meta.title = "Star".into();
+            app.queue_current(1);
+            app.send.queue_sent = Some(app.queue_plan());
+            *app.send.handover.lock().unwrap() = crate::Handover {
+                jobs: handed,
+                cut_off: true,
+            };
+            let report = app.settle_queue().join(" ");
+            assert!(report.contains("row 1 of copy 1 of Star"), "{report}");
+            assert!(
+                report.contains(&format!("cameo-4 at {expected}")),
+                "{report}"
+            );
+            assert!(!report.contains(other), "{report}");
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]

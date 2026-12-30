@@ -615,6 +615,11 @@ or `quad` and which you line up by hand otherwise, and the design must lie insid
 on a cutter), and `send` (defaults false). Matless jobs are bounded by the document board size. False validates visible document
 paths; **true physically submits the cut**. These commands do not change document
 history. USB requires the engine `usb` feature (enabled by the desktop).
+The reply echoes `regmarks` with the values it honoured (`search` true for a `quad` request), so
+a client can verify the option was applied. An older desktop that does not know the field drops
+it and replies without the echo: the cut then runs unregistered, so verify a compatible desktop
+(or the echo) before relying on `regmarks`. Protocol negotiation is deferred until a second
+mixed-version case appears.
 
 A network `location` needs no discovery and no build feature: `send: true` connects to that
 host and port and writes the job, giving up after five seconds without an answer. It is for

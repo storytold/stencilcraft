@@ -175,6 +175,7 @@ fn execute(
         bluetooth,
         send,
         packet_bytes,
+        regmarks,
         ..
     } = command
     else {
@@ -193,16 +194,15 @@ fn execute(
             "Network sends are for GP-GL, HP-GL and DMPL plotters".into(),
         ));
     }
-    if !send {
+    let mut reply = if !send {
         let mut reply =
             serde_json::json!({"model":model,"bytes":program.to_stream().len(),"sent":false});
         note_not_sent(caps, &mut reply);
-        return Ok(reply);
-    }
-    if let Some(address) = network {
-        send_network(caps, address, &job, cancel)
+        reply
+    } else if let Some(address) = network {
+        send_network(caps, address, &job, cancel)?
     } else if let Some(target) = bluetooth {
-        send_bluetooth(caps, target, &job, cancel)
+        send_bluetooth(caps, target, &job, cancel)?
     } else {
         send_usb(
             caps,
@@ -210,8 +210,21 @@ fn execute(
             &job,
             packet_bytes.unwrap_or(machine::AUTO_PACKET_BYTES),
             cancel,
-        )
+        )?
+    };
+    // The reply proves the registration was honoured: a client against an older desktop,
+    // which drops the unknown field, sees no echo and knows the option was not applied.
+    if let Some(r) = regmarks {
+        reply["regmarks"] = serde_json::json!({
+            "width": r.width,
+            "length": r.length,
+            "x": r.x,
+            "y": r.y,
+            "search": r.search || r.quad,
+            "quad": r.quad,
+        });
     }
+    Ok(reply)
 }
 
 /// The byte stream the cutter would receive for a `hardware.cut` command, built with the
@@ -1242,6 +1255,51 @@ mod tests {
             r#"{"command":"hardware.cut","params":{"model":"cameo-4-pro","location":"1-2","mat":"none","force":10,"speed":5}}"#,
         )?;
         assert!(matches!(command, HardwareCommand::Cut { send: false, .. }));
+        Ok(())
+    }
+
+    #[test]
+    fn the_reply_echoes_the_registration_it_honoured() -> Result<(), Box<dyn std::error::Error>> {
+        let mut engine = crate::Engine::new(stencilcraft_doc::Document::default());
+        engine.run(crate::Command::ShapeAddRect {
+            x: 40.0,
+            y: 40.0,
+            width: 10.0,
+            height: 10.0,
+        })?;
+        // A supported cutter: the dry-run reply proves the marks were honoured, quad included.
+        let command: HardwareCommand = serde_json::from_value(serde_json::json!({
+            "command": "hardware.cut",
+            "params": {
+                "model": "cameo-5-alpha", "location": "1-2", "mat": "none",
+                "force": 10, "speed": 5,
+                "regmarks": {"width": 180.0, "length": 230.0, "x": 15.0, "y": 20.0, "quad": true}
+            }
+        }))?;
+        let reply = execute(&engine.doc, &command, &AtomicBool::new(false))?;
+        assert_eq!(reply["regmarks"]["search"], serde_json::json!(true));
+        assert_eq!(reply["regmarks"]["quad"], serde_json::json!(true));
+        assert_eq!(reply["regmarks"]["width"], serde_json::json!(180.0));
+        // Without the option the reply carries no echo, so a client can tell the two apart.
+        let plain: HardwareCommand = serde_json::from_value(serde_json::json!({
+            "command": "hardware.cut",
+            "params": {
+                "model": "cameo-5-alpha", "location": "1-2", "mat": "none",
+                "force": 10, "speed": 5
+            }
+        }))?;
+        let reply = execute(&engine.doc, &plain, &AtomicBool::new(false))?;
+        assert!(reply.get("regmarks").is_none());
+        // A cutter without the sensor refuses the option instead of implying it was applied.
+        let unsupported: HardwareCommand = serde_json::from_value(serde_json::json!({
+            "command": "hardware.cut",
+            "params": {
+                "model": "generic-hpgl", "location": "1-2", "mat": "none",
+                "force": 10, "speed": 5,
+                "regmarks": {"width": 180.0, "length": 230.0, "x": 15.0, "y": 20.0}
+            }
+        }))?;
+        assert!(execute(&engine.doc, &unsupported, &AtomicBool::new(false)).is_err());
         Ok(())
     }
 

@@ -15,6 +15,7 @@ use stencilcraft_doc::PagePreset;
 use stencilcraft_engine::Command;
 use stencilcraft_engine::document::DocumentCommand;
 
+use crate::i18n;
 use crate::media_presets::{self, MediaPreset};
 use crate::panels::{labelled, number};
 use crate::{CanvasViewCommand, StencilApp};
@@ -58,7 +59,15 @@ pub fn media_choices(model: &str, saved: &[MediaPreset]) -> Vec<(MediaChoice, St
             .iter()
             .filter(move |(size, _)| (*size == PagePreset::Custom) == custom)
             .filter(|(size, _)| media_preset_available(model, *size))
-            .map(|(size, label)| (MediaChoice::BuiltIn(*size), (*label).to_string()))
+            .map(|(size, label)| {
+                // The other labels are names and measurements, which stay as they are.
+                let label = if *size == PagePreset::Custom {
+                    i18n::t(label)
+                } else {
+                    (*label).to_string()
+                };
+                (MediaChoice::BuiltIn(*size), label)
+            })
     };
     let saved = saved
         .iter()
@@ -137,23 +146,30 @@ impl StencilApp {
         let grid = self.engine.doc.grid.clone();
         let mut spacing = grid.spacing_mm;
         let mut divisions = f64::from(grid.subdivisions.max(1));
-        let orientation_entries = [Entry::new(false, "Portrait"), Entry::new(true, "Landscape")];
+        let orientation_entries = [
+            Entry::new(false, i18n::t("Portrait")),
+            Entry::new(true, i18n::t("Landscape")),
+        ];
         let turn_entries = [
             Entry::new(0, "0°"),
             Entry::new(1, "90°"),
             Entry::new(2, "180°"),
             Entry::new(3, "270°"),
         ];
-        let _ = Panel::new("Page Setup")
+        let _ = Panel::new(i18n::t("Page Setup"))
             .id_salt("stencilcraft-page-setup-panel")
             .show(ui, |ui, _| {
-                let _ = Section::new("Page")
+                let _ = Section::new(i18n::t("Page"))
                     .id_salt("page-setup-page")
                     .show(ui, |ui, _| {
-                        labelled(ui, "Machine", |ui| {
-                            let _ = Select::new("Machine", Bind::bound(&mut model), &model_entries)
-                                .id_salt("page-machine")
-                                .show(ui);
+                        labelled(ui, &i18n::t("Machine"), |ui| {
+                            let _ = Select::new(
+                                i18n::t("Machine"),
+                                Bind::bound(&mut model),
+                                &model_entries,
+                            )
+                            .id_salt("page-machine")
+                            .show(ui);
                         });
                         if model != model_before {
                             prefs.preparation_surface.clear();
@@ -170,14 +186,17 @@ impl StencilApp {
                         mat = crate::machine_catalog::compatible_mat(model, mat);
                         if crate::machine_catalog::has_mats(model) {
                             let mat_entries = crate::machine_catalog::mat_entries(model);
-                            labelled(ui, "Cutting Mat", |ui| {
-                                let _ =
-                                    Select::new("Cutting mat", Bind::bound(&mut mat), &mat_entries)
-                                        .id_salt("page-mat")
-                                        .show(ui);
+                            labelled(ui, &i18n::t("Cutting Mat"), |ui| {
+                                let _ = Select::new(
+                                    i18n::t("Cutting mat"),
+                                    Bind::bound(&mut mat),
+                                    &mat_entries,
+                                )
+                                .id_salt("page-mat")
+                                .show(ui);
                             });
                             let _ = Checkbox::new(Bind::bound(&mut prefs.constrain_media))
-                                .label("Constrain Media to Cutting Mat")
+                                .label(i18n::t("Constrain Media to Cutting Mat"))
                                 .show(ui);
                         }
                         let choices = media_choices(model, &prefs.media_presets);
@@ -194,28 +213,31 @@ impl StencilApp {
                                 );
                         }
                         shown_preset = preset;
-                        labelled(ui, "Media Size", |ui| {
-                            let _ =
-                                Select::new("Media size", Bind::bound(&mut preset), &media_entries)
-                                    .id_salt("page-media")
-                                    .show(ui);
+                        labelled(ui, &i18n::t("Media Size"), |ui| {
+                            let _ = Select::new(
+                                i18n::t("Media size"),
+                                Bind::bound(&mut preset),
+                                &media_entries,
+                            )
+                            .id_salt("page-media")
+                            .show(ui);
                         });
-                        labelled(ui, "Width", |ui| {
+                        labelled(ui, &i18n::t("Width"), |ui| {
                             number(
                                 ui,
                                 "page-width",
-                                "Page width",
+                                &i18n::t("Page width"),
                                 &mut w,
                                 PAGE_WIDTH_MM,
                                 "{n} mm",
                                 &numbers,
                             );
                         });
-                        labelled(ui, "Height", |ui| {
+                        labelled(ui, &i18n::t("Height"), |ui| {
                             number(
                                 ui,
                                 "page-height",
-                                "Page height",
+                                &i18n::t("Page height"),
                                 &mut h,
                                 PAGE_HEIGHT_MM,
                                 "{n} mm",
@@ -225,13 +247,15 @@ impl StencilApp {
                         my_sizes_action =
                             media_presets::controls(ui, &prefs.media_presets, &mut my_sizes);
                         let _ = Segmented::new(
-                            "Orientation",
+                            i18n::t("Orientation"),
                             Bind::bound(&mut landscape),
                             &orientation_entries,
                         )
                         .id_salt("page-orientation")
                         .show(ui);
-                        let _ = Text::new("Page colour").role(TypeRole::Label).show(ui);
+                        let _ = Text::new(i18n::t("Page colour"))
+                            .role(TypeRole::Label)
+                            .show(ui);
                         Row::new().wrap(true).show(ui, |ui, _| {
                             use craft_ui::choice::Swatch;
                             for (i, colour) in crate::colour_panels::PALETTE.iter().enumerate() {
@@ -252,20 +276,20 @@ impl StencilApp {
                                 }
                             }
                         });
-                        labelled(ui, "Transparency", |ui| {
+                        labelled(ui, &i18n::t("Transparency"), |ui| {
                             number(
                                 ui,
                                 "page-transparency",
-                                "Page transparency",
+                                &i18n::t("Page transparency"),
                                 &mut prefs.page_transparency,
                                 0.0..=100.0,
                                 "{n} %",
                                 &numbers,
                             );
                         });
-                        labelled(ui, "Rotate View", |ui| {
+                        labelled(ui, &i18n::t("Rotate View"), |ui| {
                             let _ = Segmented::new(
-                                "Rotate view",
+                                i18n::t("Rotate view"),
                                 Bind::bound(&mut turns),
                                 &turn_entries,
                             )
@@ -273,11 +297,13 @@ impl StencilApp {
                             .show(ui);
                         });
                     });
-                let _ = Section::new("Borders and Grid")
+                let _ = Section::new(i18n::t("Borders and Grid"))
                     .id_salt("page-setup-grid")
                     .show(ui, |ui, _| {
                         let check = |ui: &mut egui::Ui, label: &'static str, value: &mut bool| {
-                            let _ = Checkbox::new(Bind::bound(value)).label(label).show(ui);
+                            let _ = Checkbox::new(Bind::bound(value))
+                                .label(i18n::t(label))
+                                .show(ui);
                         };
                         check(ui, "Show Print Border", &mut prefs.show_print_border);
                         check(ui, "Show Cut Border", &mut prefs.show_cut_border);
@@ -291,33 +317,33 @@ impl StencilApp {
                             "Smart Snap only within media",
                             &mut prefs.snap_within_media,
                         );
-                        labelled(ui, "Tolerance", |ui| {
+                        labelled(ui, &i18n::t("Tolerance"), |ui| {
                             number(
                                 ui,
                                 "page-snap-tolerance",
-                                "Snap tolerance",
+                                &i18n::t("Snap tolerance"),
                                 &mut tolerance,
                                 0.1..=50.0,
                                 "{n} mm",
                                 &numbers,
                             );
                         });
-                        labelled(ui, "Spacing", |ui| {
+                        labelled(ui, &i18n::t("Spacing"), |ui| {
                             number(
                                 ui,
                                 "page-grid-spacing",
-                                "Grid spacing",
+                                &i18n::t("Grid spacing"),
                                 &mut spacing,
                                 0.5..=1000.0,
                                 "{n} mm",
                                 &numbers,
                             );
                         });
-                        labelled(ui, "Divisions", |ui| {
+                        labelled(ui, &i18n::t("Divisions"), |ui| {
                             number(
                                 ui,
                                 "page-grid-divisions",
-                                "Grid divisions",
+                                &i18n::t("Grid divisions"),
                                 &mut divisions,
                                 1.0..=64.0,
                                 "{n}",
@@ -325,14 +351,18 @@ impl StencilApp {
                             );
                         });
                         // Silhouette's Primary Lines and Secondary Lines colours.
-                        let _ = Text::new("Primary lines").role(TypeRole::Label).show(ui);
+                        let _ = Text::new(i18n::t("Primary lines"))
+                            .role(TypeRole::Label)
+                            .show(ui);
                         crate::misc_panels::swatch_row(
                             ui,
                             "page-grid-primary",
                             &mut prefs.grid_primary,
                             true,
                         );
-                        let _ = Text::new("Secondary lines").role(TypeRole::Label).show(ui);
+                        let _ = Text::new(i18n::t("Secondary lines"))
+                            .role(TypeRole::Label)
+                            .show(ui);
                         crate::misc_panels::swatch_row(
                             ui,
                             "page-grid-secondary",
@@ -554,5 +584,51 @@ mod tests {
             "board was {:?}",
             h.state().engine.doc.board
         );
+    }
+
+    #[test]
+    fn page_setup_shows_no_untranslated_text() {
+        use egui_kittest::{Harness, kittest::NodeT as _};
+
+        // The pseudo locale marks every text that went through the lookup.
+        let previous = i18n::current();
+        i18n::set_current(craft_i18n::Lang::PSEUDO);
+        let mut app = StencilApp::new(None);
+        app.select_machine("cameo-4");
+        assert!(crate::machine_catalog::has_mats(app.send.model));
+        // No built-in size: the Media Size chooser shows Custom.
+        app.run_command(Command::DocumentSetBoard {
+            width_mm: 123.0,
+            height_mm: 234.0,
+        });
+        let machine = crate::machine_catalog::caps(app.send.model).map(|caps| caps.name.clone());
+        let mut h = Harness::builder()
+            .with_size([520.0, 1600.0])
+            // The pseudo locale’s brackets are not in the interface fonts.
+            .allow_missing_glyphs()
+            .with_context_setup(|ctx| {
+                crate::framework::install_headless(ctx).expect("install runtime");
+            })
+            .build_ui_state(|ui, app: &mut StencilApp| app.page_setup_panel(ui), app);
+        h.run();
+        let shown: Vec<String> = h
+            .root()
+            .children_recursive()
+            .flat_map(|node| {
+                let node = node.accesskit_node();
+                [node.label(), node.value()]
+            })
+            .flatten()
+            .collect();
+        i18n::set_current(previous);
+        assert!(shown.iter().any(|text| text.contains('⟦')));
+        // Measurements, colour codes and the machine's own name have nothing to translate.
+        let plain: Vec<_> = shown
+            .iter()
+            .filter(|text| !text.contains('⟦') && Some(*text) != machine.as_ref())
+            .filter(|text| !text.starts_with('#') && !text.contains(|c: char| c.is_ascii_digit()))
+            .filter(|text| text.contains(char::is_alphabetic))
+            .collect();
+        assert!(plain.is_empty(), "untranslated: {plain:?}");
     }
 }

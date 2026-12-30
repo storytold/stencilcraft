@@ -109,7 +109,15 @@ pub fn mat_entries(id: &str) -> Vec<Entry<stencilcraft_machine::Mat>> {
     crate::MAT_CHOICES
         .iter()
         .filter(|(mat, _)| crate::mat_supported(machine, *mat))
-        .map(|(mat, label)| Entry::new(*mat, *label))
+        .map(|(mat, label)| {
+            // The other labels are names and measurements, which stay as they are.
+            let label = if *mat == stencilcraft_machine::Mat::None {
+                i18n::t(label)
+            } else {
+                (*label).to_string()
+            };
+            Entry::new(*mat, label)
+        })
         .collect()
 }
 

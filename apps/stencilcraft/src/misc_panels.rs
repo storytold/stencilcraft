@@ -110,7 +110,7 @@ pub struct SavedSelection {
 pub(crate) fn swatch_row(ui: &mut egui::Ui, id: &str, value: &mut Option<String>, none: bool) {
     use craft_ui::choice::Swatch;
     Row::new().wrap(true).show(ui, |ui, _| {
-        if none && crate::panels::button(ui, "Default", value.is_some()) {
+        if none && crate::panels::button(ui, &crate::i18n::t("Default"), value.is_some()) {
             *value = None;
         }
         for (i, colour) in crate::colour_panels::PALETTE.iter().enumerate() {

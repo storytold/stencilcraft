@@ -192,6 +192,10 @@ impl StencilApp {
         let mut restore = false;
         let mut prefs = self.prefs.clone();
         let mut theme = self.theme;
+        let old_scale = prefs.interface_scale_percent();
+        let mut scale = old_scale;
+        let scale_entries =
+            crate::INTERFACE_SCALES.map(|percent| Entry::new(percent, format!("{percent}%")));
         let theme_entries = [
             Entry::new(ColorTheme::Dark, crate::i18n::t("Dark")),
             Entry::new(ColorTheme::Light, crate::i18n::t("Light")),
@@ -220,6 +224,15 @@ impl StencilApp {
                     &theme_entries,
                 )
                 .id_salt("pref-theme")
+                .show(ui);
+                // The Select carries the "Interface scale" label itself; a Text line above it
+                // would show the same words twice.
+                let _ = Select::new(
+                    crate::i18n::t("Interface scale"),
+                    Bind::bound(&mut scale),
+                    &scale_entries,
+                )
+                .id_salt("pref-interface-scale")
                 .show(ui);
                 let _ = Select::new(
                     crate::i18n::t("Language"),
@@ -483,6 +496,9 @@ impl StencilApp {
             });
         if theme != self.theme {
             self.handle_menu_action(TopMenuAction::SetTheme(theme));
+        }
+        if scale != old_scale {
+            prefs.interface_scale_percent = scale;
         }
         if prefs != self.prefs {
             self.prefs = prefs;

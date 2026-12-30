@@ -145,11 +145,16 @@ const APP_ICON_PNG: &[u8] = if cfg!(stencilcraft_nightly_v1) {
     include_bytes!("../../../assets/app-icon/hicolor/256x256/apps/ai.storyteller.stencilcraft.png")
 };
 
+const INTERFACE_SCALES: [u16; 5] = [100, 125, 150, 175, 200];
+const DEFAULT_INTERFACE_SCALE: u16 = 100;
+
 /// Persistent user preferences stored via `craft-settings`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UserPrefs {
     pub dark_theme: bool,
+    /// Percent over the interface size normally used on this display.
+    interface_scale_percent: u16,
     pub show_rulers: bool,
     pub show_grid: bool,
     /// View › Guides › Show Guides.
@@ -343,11 +348,22 @@ impl OpPopupModifier {
     }
 }
 
+impl UserPrefs {
+    fn interface_scale_percent(&self) -> u16 {
+        if INTERFACE_SCALES.contains(&self.interface_scale_percent) {
+            self.interface_scale_percent
+        } else {
+            DEFAULT_INTERFACE_SCALE
+        }
+    }
+}
+
 impl Default for UserPrefs {
     fn default() -> Self {
         let (definitions, profiles) = default_profiles();
         Self {
             dark_theme: true,
+            interface_scale_percent: DEFAULT_INTERFACE_SCALE,
             show_rulers: true,
             show_grid: true,
             show_guides: true,
@@ -10359,7 +10375,8 @@ impl eframe::App for StencilApp {
             self.pending_clipboard.take_from(&mut raw_input.events);
         }
         let mut bridge = std::mem::take(&mut self.command_bridge);
-        framework::before_input(ctx, self.theme, &mut bridge, |actions| {
+        let scale = f32::from(self.prefs.interface_scale_percent()) / 100.0;
+        framework::before_input(ctx, self.theme, scale, &mut bridge, |actions| {
             for action in actions {
                 match action {
                     framework::FiredAction::Tool(tool)
@@ -12567,7 +12584,7 @@ mod tests {
         let screen_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
         let send_key = |app: &mut StencilApp, key: Option<(egui::Key, egui::Modifiers)>| {
             let mut bridge = std::mem::take(&mut app.command_bridge);
-            crate::framework::before_input(&ctx, app.theme, &mut bridge, |_| {
+            crate::framework::before_input(&ctx, app.theme, 1.0, &mut bridge, |_| {
                 app.command_availability()
             });
             app.command_bridge = bridge;
@@ -15492,6 +15509,7 @@ profiles = [
         crate::framework::before_input(
             &ctx,
             stencilcraft_ui_egui::ColorTheme::Dark,
+            1.0,
             &mut bridge,
             |_| none,
         );
@@ -15503,6 +15521,7 @@ profiles = [
             crate::framework::before_input(
                 &ctx,
                 stencilcraft_ui_egui::ColorTheme::Dark,
+                1.0,
                 &mut bridge,
                 |_| none,
             );
@@ -15512,6 +15531,7 @@ profiles = [
             crate::framework::before_input(
                 &ctx,
                 stencilcraft_ui_egui::ColorTheme::Dark,
+                1.0,
                 &mut bridge,
                 |_| none,
             );

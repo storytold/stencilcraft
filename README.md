@@ -131,6 +131,10 @@ For headless operation, file exports and editor automation, see the
 [CLI and MCP documentation](docs/mcp.md). The [development guide](docs/development.md)
 covers build dependencies, tests and other developer commands.
 
+To make menus, toolbars and panels easier to read, open **Preferences → Appearance → Interface scale**
+and choose 100% through 200%. This takes effect immediately, is remembered when you reopen the app,
+and is separate from zooming the artwork.
+
 ### Copy artwork between Craft apps
 
 On desktop, copy paths, a group or a placed image and use **Edit → Paste** in a

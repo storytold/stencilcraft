@@ -21,9 +21,9 @@ use craft_ui::runtime::commands::{
     AppCatalog, Binding, CommandDef, CommandInput, CommandKind, CommandSet, CommandState,
     CommandStates, Dispatch, EditCommands, FirePhase, Scope,
 };
-use craft_ui::runtime::env::Direction;
 #[cfg(not(target_arch = "wasm32"))]
 use craft_ui::runtime::env::SystemReader;
+use craft_ui::runtime::env::{Direction, Scale};
 use craft_ui::runtime::focus::{EditSet, KeyUse};
 use craft_ui::runtime::frame::FrameInput;
 use craft_ui::runtime::keys::{Intent, with_window_intents};
@@ -286,6 +286,7 @@ pub(crate) fn decode_fired(fired: &craft_ui::runtime::commands::Fired) -> Option
 pub fn before_input(
     ctx: &egui::Context,
     theme: stencilcraft_ui_egui::ColorTheme,
+    scale: f32,
     bridge: &mut CommandBridge,
     apply: impl FnOnce(Vec<FiredAction>) -> CommandAvailability,
 ) {
@@ -304,9 +305,13 @@ pub fn before_input(
         if let Some(catalog) = tool_catalog(lang) {
             commands = commands.catalog(catalog);
         }
-        FrameInput::new(stencilcraft_ui_egui::root_env(theme).direction(dir))
-            .host(host_for(lang))
-            .commands(commands)
+        FrameInput::new(
+            stencilcraft_ui_egui::root_env(theme)
+                .direction(dir)
+                .scale(Scale::new(scale)),
+        )
+        .host(host_for(lang))
+        .commands(commands)
     });
 }
 

@@ -2108,6 +2108,51 @@ fn locked_operation_reports_locked_state_in_row_source() {
     );
 }
 
+#[test]
+fn interface_scale_preference_applies_and_survives_reloading() {
+    crate::i18n::set_current(craft_i18n::Lang::EN);
+    let app = StencilApp::new(None);
+    let mut h = Harness::builder()
+        .with_size([960.0, 1000.0])
+        .with_context_setup(|ctx| {
+            crate::framework::install_headless(ctx).expect("install runtime");
+        })
+        .build_ui_state(|ui, app: &mut StencilApp| app.preferences_panel(ui), app);
+    settle(&mut h);
+    let zoom = h.state().view.zoom;
+    choose_option(&mut h, "Interface scale", "200%");
+
+    let measure = |app: &mut StencilApp, native_scale| {
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx).expect("install runtime");
+        for _ in 0..3 {
+            let mut input = egui::RawInput::default();
+            input
+                .viewports
+                .entry(egui::ViewportId::ROOT)
+                .or_default()
+                .native_pixels_per_point = Some(native_scale);
+            eframe::App::raw_input_hook(app, &ctx, &mut input);
+            ctx.run_ui(input, |_| {}).textures_delta.clear();
+        }
+        ctx.pixels_per_point()
+    };
+    let mut reopened = StencilApp::new(None);
+    let baseline = measure(&mut reopened, 1.25);
+    let larger = measure(h.state_mut(), 1.25);
+    assert!(
+        larger > baseline,
+        "the same display draws larger interface controls"
+    );
+    assert_eq!(h.state().view.zoom, zoom, "canvas zoom is unchanged");
+
+    let saved = serde_json::to_string(&h.state().prefs).expect("save preferences");
+    reopened.prefs = serde_json::from_str(&saved).expect("reload preferences");
+    assert_eq!(measure(&mut reopened, 1.25), larger);
+    reopened.restore_factory_defaults();
+    assert_eq!(measure(&mut reopened, 1.25), baseline);
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn update_check_keeps_undo_in_the_editor_until_dismissed() {

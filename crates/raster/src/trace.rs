@@ -36,6 +36,8 @@ pub enum TraceMode {
     OuterEdge,
     /// Every boundary, and the traced pixels are removed from the image.
     Detach,
+    /// One editable path along the middle of each raster stroke.
+    Centerline,
 }
 
 /// Select foreground by colour instead of brightness.
@@ -66,6 +68,9 @@ pub struct TraceOptions {
     pub smoothing: f64,
     /// Vertices turning at least this many degrees (0–180) stay sharp corners.
     pub corner_threshold: f64,
+    /// Drop endpoint-to-junction branches shorter than this many pixels in centerline mode.
+    #[serde(default)]
+    pub min_branch_length: f64,
     pub mode: TraceMode,
     /// Trace the opaque area (alpha at least half) whatever its colour: Silhouette's PNG
     /// Autotrace. Brightness, filters and colour range are ignored when set.
@@ -82,6 +87,7 @@ impl Default for TraceOptions {
             colour_range: None,
             smoothing: 1.0,
             corner_threshold: 60.0,
+            min_branch_length: 0.0,
             mode: TraceMode::AllEdges,
             alpha: false,
         }
@@ -96,6 +102,7 @@ impl TraceOptions {
             (self.high_pass, 0.0, 50.0, "high_pass"),
             (self.smoothing, 0.0, 50.0, "smoothing"),
             (self.corner_threshold, 0.0, 180.0, "corner_threshold"),
+            (self.min_branch_length, 0.0, 10_000.0, "min_branch_length"),
         ];
         let colour = self.colour_range.map_or([None; 3], |r| {
             [
@@ -120,9 +127,19 @@ pub struct Contour {
     pub hole: bool,
 }
 
+/// One centerline polyline in pixel coordinates. `closed` means its first point is joined
+/// back to its last point; the first point is not repeated.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Centerline {
+    pub points: Vec<Point>,
+    pub closed: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct TraceOutput {
     pub contours: Vec<Contour>,
+    /// Centerline mode: open and closed stroke paths in pixel coordinates.
+    pub centerlines: Vec<Centerline>,
     /// Detach mode: the image with the traced pixels made transparent.
     pub detached: Option<RgbaImage>,
 }
@@ -157,6 +174,7 @@ pub fn trace(pixels: &RgbaImage, options: &TraceOptions) -> Result<TraceOutput, 
     if w == 0 || h == 0 {
         return Ok(TraceOutput {
             contours: Vec::new(),
+            centerlines: Vec::new(),
             detached: None,
         });
     }
@@ -170,6 +188,13 @@ pub fn trace(pixels: &RgbaImage, options: &TraceOptions) -> Result<TraceOutput, 
         }
         out
     });
+    if options.mode == TraceMode::Centerline {
+        return Ok(TraceOutput {
+            contours: Vec::new(),
+            centerlines: centerlines(&mask, w, h, options.min_branch_length, options.smoothing),
+            detached,
+        });
+    }
     let contours = follow_boundaries(&mask, w, h)?
         .into_iter()
         .filter_map(|points| {
@@ -190,7 +215,243 @@ pub fn trace(pixels: &RgbaImage, options: &TraceOptions) -> Result<TraceOutput, 
             })
         })
         .collect();
-    Ok(TraceOutput { contours, detached })
+    Ok(TraceOutput {
+        contours,
+        centerlines: Vec::new(),
+        detached,
+    })
+}
+
+/// Thin a binary stroke with Zhang–Suen's two-subpass rule, then walk the resulting pixel graph.
+/// Branches shorter than `min_branch_length` are removed only when they end at a junction.
+fn centerlines(
+    mask: &[bool],
+    w: usize,
+    h: usize,
+    min_branch_length: f64,
+    tolerance: f64,
+) -> Vec<Centerline> {
+    let mut skeleton = mask.to_vec();
+    let mut candidates: Vec<u32> = skeleton
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &on)| on.then(|| u32::try_from(i).ok()).flatten())
+        .collect();
+    // Thinning converges in at most the image's longest dimension. A much smaller fixed ceiling
+    // keeps pathological, huge inputs bounded; normal line art converges in a few dozen passes.
+    let max_rounds = w.max(h).min(512);
+    for _ in 0..max_rounds {
+        let mut changed = false;
+        for pass in 0..2 {
+            let mut remove = Vec::new();
+            for &candidate in &candidates {
+                let i = candidate as usize;
+                let x = i % w;
+                let y = i / w;
+                if x == 0 || y == 0 || x + 1 >= w || y + 1 >= h {
+                    continue;
+                }
+                let n = [
+                    skeleton[i - w],
+                    skeleton[i - w + 1],
+                    skeleton[i + 1],
+                    skeleton[i + w + 1],
+                    skeleton[i + w],
+                    skeleton[i + w - 1],
+                    skeleton[i - 1],
+                    skeleton[i - w - 1],
+                ];
+                let count = n.iter().filter(|&&v| v).count();
+                if !(2..=6).contains(&count) {
+                    continue;
+                }
+                let transitions = (0..8).filter(|&j| !n[j] && n[(j + 1) % 8]).count();
+                if transitions != 1 {
+                    continue;
+                }
+                let keep = if pass == 0 {
+                    !(n[0] && n[2] && n[4]) && !(n[2] && n[4] && n[6])
+                } else {
+                    !(n[0] && n[2] && n[6]) && !(n[0] && n[4] && n[6])
+                };
+                if keep {
+                    remove.push(i);
+                }
+            }
+            if !remove.is_empty() {
+                changed = true;
+                for i in remove {
+                    skeleton[i] = false;
+                }
+                candidates.retain(|&i| skeleton[i as usize]);
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut adj = vec![0_u8; skeleton.len()];
+    let mut degree = vec![0_u8; skeleton.len()];
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            if !skeleton[i] {
+                continue;
+            }
+            for (d, &(dx, dy)) in DIRS.iter().enumerate() {
+                let (nx, ny) = (x as isize + dx, y as isize + dy);
+                if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize {
+                    continue;
+                }
+                let j = ny as usize * w + nx as usize;
+                if !skeleton[j] {
+                    continue;
+                }
+                if dx != 0 && dy != 0 {
+                    let a = y * w + nx as usize;
+                    let b = ny as usize * w + x;
+                    if skeleton[a] || skeleton[b] {
+                        continue;
+                    }
+                }
+                adj[i] |= 1 << d;
+            }
+            degree[i] = adj[i].count_ones() as u8;
+        }
+    }
+    let mut used = vec![0_u8; skeleton.len()];
+    let mut paths = Vec::new();
+    for start in 0..skeleton.len() {
+        if degree[start] == 0 || degree[start] == 2 {
+            continue;
+        }
+        for d in 0..8 {
+            if adj[start] & (1 << d) == 0 || used[start] & (1 << d) != 0 {
+                continue;
+            }
+            let mut ids = vec![start];
+            let closed = walk_graph(start, d, w, &adj, &degree, &mut used, &mut ids);
+            let end = ids.last().copied().unwrap_or(start);
+            let short_spur = !closed
+                && ids.len() as f64 - 1.0 < min_branch_length
+                && ((degree[start] == 1 && degree[end] > 2)
+                    || (degree[end] == 1 && degree[start] > 2));
+            if ids.len() > 1 && !short_spur {
+                paths.push((ids, closed));
+            }
+        }
+    }
+    // Remaining edges belong to closed components with no endpoints or junctions.
+    for start in 0..skeleton.len() {
+        if degree[start] != 2 {
+            continue;
+        }
+        let Some(d) = (0..8).find(|&d| adj[start] & (1 << d) != 0 && used[start] & (1 << d) == 0)
+        else {
+            continue;
+        };
+        let mut ids = vec![start];
+        let closed = walk_graph(start, d, w, &adj, &degree, &mut used, &mut ids);
+        if ids.len() > 2 {
+            paths.push((ids, closed));
+        }
+    }
+    paths
+        .into_iter()
+        .filter_map(|(ids, closed)| {
+            let points: Vec<Point> = ids
+                .iter()
+                .map(|&i| Point::new((i % w) as f64 + 0.5, (i / w) as f64 + 0.5))
+                .collect();
+            let points = if closed {
+                simplify(points, tolerance)
+            } else {
+                simplify_open(&points, tolerance)
+            };
+            (points.len() >= if closed { 3 } else { 2 }).then_some(Centerline { points, closed })
+        })
+        .collect()
+}
+
+const DIRS: [(isize, isize); 8] = [
+    (0, -1),
+    (1, -1),
+    (1, 0),
+    (1, 1),
+    (0, 1),
+    (-1, 1),
+    (-1, 0),
+    (-1, -1),
+];
+const OPPOSITE: [usize; 8] = [4, 5, 6, 7, 0, 1, 2, 3];
+
+fn walk_graph(
+    start: usize,
+    first_dir: usize,
+    w: usize,
+    adj: &[u8],
+    degree: &[u8],
+    used: &mut [u8],
+    ids: &mut Vec<usize>,
+) -> bool {
+    let mut at = start;
+    let mut dir = first_dir;
+    loop {
+        used[at] |= 1 << dir;
+        let (dx, dy) = DIRS[dir];
+        let next = (at as isize + dy * w as isize + dx) as usize;
+        used[next] |= 1 << OPPOSITE[dir];
+        if next == start {
+            return true;
+        }
+        ids.push(next);
+        if degree[next] != 2 {
+            return false;
+        }
+        let Some(nd) = (0..8).find(|&d| adj[next] & (1 << d) != 0 && d != OPPOSITE[dir]) else {
+            return false;
+        };
+        at = next;
+        dir = nd;
+    }
+}
+
+fn simplify_open(points: &[Point], tolerance: f64) -> Vec<Point> {
+    if tolerance <= 0.0 || points.len() <= 2 {
+        return points.to_vec();
+    }
+    let mut keep = vec![false; points.len()];
+    keep[0] = true;
+    keep[points.len() - 1] = true;
+    let mut stack = vec![(0, points.len() - 1)];
+    while let Some((a, b)) = stack.pop() {
+        let delta = points[b] - points[a];
+        let denom = delta.hypot2();
+        let (mut farthest, mut max_dist) = (None, tolerance * tolerance);
+        for i in a + 1..b {
+            let rel = points[i] - points[a];
+            let t = if denom > 0.0 {
+                (rel.dot(delta) / denom).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let dist = (points[i] - (points[a] + delta * t)).hypot2();
+            if dist > max_dist {
+                max_dist = dist;
+                farthest = Some(i);
+            }
+        }
+        if let Some(i) = farthest {
+            keep[i] = true;
+            stack.push((a, i));
+            stack.push((i, b));
+        }
+    }
+    points
+        .iter()
+        .zip(keep)
+        .filter_map(|(&p, k)| k.then_some(p))
+        .collect()
 }
 
 fn foreground(pixels: &RgbaImage, options: &TraceOptions) -> Vec<bool> {
@@ -856,6 +1117,22 @@ pub fn contour_path(
     path
 }
 
+/// A centerline as an open or closed path through `map` (pixel → document).
+pub fn centerline_path(line: &Centerline, map: impl Fn(Point) -> Point) -> BezPath {
+    let mut path = BezPath::new();
+    let Some(first) = line.points.first().copied() else {
+        return path;
+    };
+    path.move_to(map(first));
+    for point in &line.points[1..] {
+        path.line_to(map(*point));
+    }
+    if line.closed {
+        path.close_path();
+    }
+    path
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -931,6 +1208,136 @@ mod tests {
                 .len(),
             4
         );
+    }
+
+    #[test]
+    fn centerline_trace_turns_a_thick_stroke_into_one_open_path() {
+        let img = image(24, 14, |x, y| (3..21).contains(&x) && (5..9).contains(&y));
+        let out = trace(
+            &img,
+            &TraceOptions {
+                mode: TraceMode::Centerline,
+                smoothing: 0.0,
+                ..TraceOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(out.contours.is_empty());
+        assert_eq!(out.centerlines.len(), 1, "{:?}", out.centerlines);
+        let line = &out.centerlines[0];
+        assert!(!line.closed);
+        assert!(line.points.len() >= 2);
+        assert!(line.points.iter().all(|p| (5.0..=9.0).contains(&p.y)));
+        let path = centerline_path(line, |p| p);
+        assert!(
+            path.elements()
+                .iter()
+                .any(|e| matches!(e, kurbo::PathEl::LineTo(..)))
+        );
+        assert!(
+            !path
+                .elements()
+                .iter()
+                .any(|e| matches!(e, kurbo::PathEl::ClosePath))
+        );
+    }
+
+    #[test]
+    fn centerline_trace_keeps_loops_closed_and_t_junctions_connected() {
+        let ring = image(48, 48, |x, y| {
+            let d = (x as f64 - 24.0).hypot(y as f64 - 24.0);
+            (12.0..19.0).contains(&d)
+        });
+        let loop_out = trace(
+            &ring,
+            &TraceOptions {
+                mode: TraceMode::Centerline,
+                smoothing: 0.0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(loop_out.centerlines.len(), 1, "{:?}", loop_out.centerlines);
+        assert!(loop_out.centerlines[0].closed);
+
+        let tee = image(32, 28, |x, y| {
+            (5..27).contains(&x) && (4..8).contains(&y)
+                || (14..18).contains(&x) && (4..24).contains(&y)
+        });
+        let tee_out = trace(
+            &tee,
+            &TraceOptions {
+                mode: TraceMode::Centerline,
+                smoothing: 0.0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            tee_out.centerlines.len(),
+            3,
+            "three branches at the shared junction: {:?}",
+            tee_out.centerlines
+        );
+        assert!(
+            tee_out
+                .centerlines
+                .iter()
+                .all(|line| !line.closed && line.points.len() >= 2)
+        );
+    }
+
+    #[test]
+    fn centerline_min_branch_length_filters_short_junction_spurs() {
+        let tee = image(32, 28, |x, y| {
+            ((5..27).contains(&x) && (10..14).contains(&y))
+                || ((14..18).contains(&x) && (5..14).contains(&y))
+        });
+        let all = trace(
+            &tee,
+            &TraceOptions {
+                mode: TraceMode::Centerline,
+                smoothing: 0.0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let filtered = trace(
+            &tee,
+            &TraceOptions {
+                mode: TraceMode::Centerline,
+                min_branch_length: 8.0,
+                smoothing: 0.0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(all.centerlines.len(), 3, "{:?}", all.centerlines);
+        assert_eq!(
+            filtered.centerlines.len(),
+            2,
+            "short upward spur should be removed: {:?}",
+            filtered.centerlines
+        );
+    }
+
+    #[test]
+    fn centerline_trace_drops_speckle_before_skeletonizing() {
+        let img = image(32, 14, |x, y| {
+            ((3..29).contains(&x) && (5..9).contains(&y)) || (x == 1 && y == 1)
+        });
+        let out = trace(
+            &img,
+            &TraceOptions {
+                mode: TraceMode::Centerline,
+                despeckle: 1,
+                smoothing: 0.0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(out.centerlines.len(), 1);
+        assert!(!out.centerlines[0].closed);
     }
 
     #[test]

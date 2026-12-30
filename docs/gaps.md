@@ -210,7 +210,8 @@ clean-room posture for studying Silhouette Studio and Cricut Design Space.
     area. The trace box resizes from eight handles and moves when dragged inside;
     Trace Quality (Low…Max) sets how closely outlines follow the pixels; Effect › Remove
     Background clears an image's background; the box's × button clears the area. Still
-    missing: SS's Scale setting. Trace by Colour traces each of the image's main colours
+    missing: SS's Scale setting. Centerline tracing is available through the same panel,
+    engine command and CLI, with endpoint branch filtering. Trace by Colour traces each of the image's main colours
     into its own filled layer. Despeckle is in pixels, where SS shows a percentage. The desktop places images
     at SS's 300 dpi, while `ImportOptions` (`crates/import`, CLI/MCP) still defaults to
     96 dpi.

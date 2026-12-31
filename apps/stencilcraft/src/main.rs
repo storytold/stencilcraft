@@ -167,6 +167,9 @@ pub struct UserPrefs {
     pub show_dimensions: bool,
     /// View › Outline View: hairlines only.
     pub outline_view: bool,
+    /// Whether canvas outlines show Operation/Profile colours or artwork `line_color`.
+    #[serde(default)]
+    pub line_colour_mode: stencilcraft_ui_egui::LineColourMode,
     /// Machine › Mat Preview: draw the cutting mat behind the page.
     pub mat_preview: bool,
     /// Panels › Starter Mode: only the everyday panels.
@@ -358,6 +361,7 @@ impl Default for UserPrefs {
             show_print_border: false,
             show_dimensions: true,
             outline_view: false,
+            line_colour_mode: stencilcraft_ui_egui::LineColourMode::ByOperation,
             mat_preview: true,
             starter_mode: false,
             custom_materials: Vec::new(),
@@ -1254,6 +1258,7 @@ pub enum TopMenuAction {
     /// Effect › Apply Last Effect.
     ApplyLastEffect,
     ToggleOutlineView,
+    ToggleLineColourMode,
     ToggleCutBorder,
     TogglePrintBorder,
     ToggleDimensions,
@@ -2090,6 +2095,14 @@ pub struct StencilApp {
     /// Operation ids explicitly unlinked from a matching profile (OP-03).
     /// Links are derived from kind+settings; this detach marker is session-only.
     pub detached_ops: std::collections::BTreeSet<u64>,
+    /// Operation ids and history-state-indexed profile-colour provenance, keyed by engine
+    /// `instance_id` so undo/redo, branching, and eviction track whether the stored colour
+    /// came from linking/recolouring a profile (`Some(hex)`) or an explicit custom/cleared
+    /// colour (`None`).
+    pub profile_colour_ops: std::collections::BTreeMap<
+        u64,
+        std::collections::BTreeMap<u64, std::collections::BTreeMap<u64, Option<String>>>,
+    >,
     /// A profile application waiting for its differing-settings confirm (OP-03).
     /// A pending operation → profile link: the profile index and the operations
     /// that asked, captured when the dialog opened.
@@ -2141,6 +2154,11 @@ pub struct StencilApp {
     pub color_popup_value: egui::Color32,
     /// Whether the working colour changed since the popup opened.
     pub color_popup_dirty: bool,
+    /// Whether the active colour popover shows the full `Custom` picker instead of `Palette`.
+    pub color_popup_custom: bool,
+    /// Full `PickedColor` retained across frames while the popover's `Custom` picker is open,
+    /// preserving floating-point model values (such as HSB hue at 0% saturation).
+    pub color_popup_picked: Option<craft_color_ui::ui::PickedColor>,
     /// The colour popups stay open until they close themselves.
     pub color_popup_open: bool,
     pub profile_color_open: bool,
@@ -2182,8 +2200,14 @@ pub struct StencilApp {
     barcode: stencilcraft_engine::barcode::Barcode,
     /// Recovery snapshots and the design library.
     pub stores: library_panel::FileStores,
-    /// The colour panels' hex field, and a line style picked there (applied after drawing).
-    pub colour_hex_draft: String,
+    /// Separate hex fields for Fill Color and Line Style, synced on engine, selection, or colour change.
+    pub fill_hex_draft: String,
+    pub line_hex_draft: String,
+    pub fill_hex_synced: (u64, Vec<u64>, Option<String>),
+    pub line_hex_synced: (u64, Vec<u64>, Option<String>),
+    /// Cancellable, selection-keyed custom `ColorPicker` draft for Fill Color or Line Style.
+    pub(crate) custom_colour_draft: Option<colour_panels::CustomColourDraft>,
+    pub(crate) custom_colour_panel_drawn: [bool; 2],
     /// Line Style › Perforate: cut and gap lengths (mm).
     pub perforate: (f64, f64),
     /// Select by Color: the colour row whose recolour palette is open.
@@ -2813,6 +2837,7 @@ impl StencilApp {
             operation_highlight: None,
             open_ops: Default::default(),
             detached_ops: Default::default(),
+            profile_colour_ops: Default::default(),
             pending_profile_link: None,
             profile_link_dialog_open: false,
             pending_profile_apply: None,
@@ -2836,6 +2861,8 @@ impl StencilApp {
             color_popup_engine: None,
             color_popup_value: egui::Color32::WHITE,
             color_popup_dirty: false,
+            color_popup_custom: false,
+            color_popup_picked: None,
             color_popup_open: false,
             profile_color_open: false,
             text_dialog: false,
@@ -2866,7 +2893,12 @@ impl StencilApp {
                 height: 15.0,
             },
             stores: library_panel::FileStores::default(),
-            colour_hex_draft: String::new(),
+            fill_hex_draft: String::new(),
+            line_hex_draft: String::new(),
+            fill_hex_synced: (0, Vec::new(), None),
+            line_hex_synced: (0, Vec::new(), None),
+            custom_colour_draft: None,
+            custom_colour_panel_drawn: [false, false],
             perforate: (3.0, 1.0),
             recolor_row: None,
             machine_action: None,
@@ -6443,6 +6475,17 @@ impl StencilApp {
                 self.prefs.outline_view = !self.prefs.outline_view;
                 self.save_prefs();
             }
+            TopMenuAction::ToggleLineColourMode => {
+                self.prefs.line_colour_mode = match self.prefs.line_colour_mode {
+                    stencilcraft_ui_egui::LineColourMode::ByOperation => {
+                        stencilcraft_ui_egui::LineColourMode::ByLineStyle
+                    }
+                    stencilcraft_ui_egui::LineColourMode::ByLineStyle => {
+                        stencilcraft_ui_egui::LineColourMode::ByOperation
+                    }
+                };
+                self.save_prefs();
+            }
             TopMenuAction::ToggleCutBorder => {
                 self.prefs.show_cut_border = !self.prefs.show_cut_border;
                 self.save_prefs();
@@ -8383,11 +8426,27 @@ impl StencilApp {
                     .unwrap_or_default(),
                 None => (Vec::new(), false),
             };
+            let active_custom = self.active_custom_colour_draft().cloned();
+            let popup_for_active_engine =
+                self.color_popup_engine == Some(self.engine.instance_id());
             let selection = stencilcraft_ui_egui::SelectionState {
                 selected_shapes: self.selected_shapes.clone(),
                 highlighted_shapes,
                 highlight_dimmed,
                 operation_colours: self.linked_operation_colours(),
+                preserve_selected_line_colour: self.prefs.line_colour_mode
+                    == stencilcraft_ui_egui::LineColourMode::ByLineStyle
+                    || (popup_for_active_engine
+                        && (self.color_popup.is_some() || self.profile_color_popup.is_some()))
+                    || active_custom.is_some(),
+                preview_fill_colour: active_custom
+                    .as_ref()
+                    .filter(|d| d.target == colour_panels::ColourTarget::Fill && d.dirty)
+                    .map(|d| d.colour),
+                preview_line_colour: active_custom
+                    .as_ref()
+                    .filter(|d| d.target == colour_panels::ColourTarget::Line && d.dirty)
+                    .map(|d| d.colour),
                 overlay: self
                     .canvas_selection_start
                     .zip(gesture.pointer.pick_pos)
@@ -8456,6 +8515,7 @@ impl StencilApp {
                     show_selection_bounds: true,
                     theme: self.theme,
                     outline_view: self.prefs.outline_view,
+                    line_colour_mode: self.prefs.line_colour_mode,
                     cut_border: physical_cut_border && self.prefs.show_cut_border,
                     cut_to_page_edge: self.prefs.cut_to_page_edge,
                     print_border: self.prefs.show_print_border,
@@ -10477,7 +10537,9 @@ impl eframe::App for StencilApp {
             self.fullscreen = actual;
         }
 
+        self.custom_colour_panel_drawn = [false, false];
         self.editor_shell(ui);
+        self.settle_hidden_custom_colour_draft(ui.ctx());
 
         // Preferences › Defaults: the colours drawn shapes start with, for every document.
         self.engine.new_shape_style = stencilcraft_engine::NewShapeStyle {

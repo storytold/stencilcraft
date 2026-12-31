@@ -187,26 +187,161 @@ impl StencilApp {
         self.add_shapes_to_operation(id, &ids);
     }
 
-    /// The colour an operation is shown in: its profile's when it is linked to one (the
-    /// link is what defines the colour), else its own, else its kind's default.
+    /// Record that `op_id`'s stored colour at `state_id` came from linking or recolouring a
+    /// profile on `engine_id`.
+    pub(crate) fn mark_profile_colour_op_for(
+        &mut self,
+        engine_id: u64,
+        state_id: u64,
+        op_id: u64,
+        color: &str,
+    ) {
+        self.profile_colour_ops
+            .entry(engine_id)
+            .or_default()
+            .entry(op_id)
+            .or_default()
+            .insert(state_id, Some(color.to_ascii_lowercase()));
+    }
+
+    /// Record that `op_id`'s stored colour came from linking or recolouring a profile on the
+    /// active document.
+    pub(crate) fn mark_profile_colour_op(&mut self, op_id: u64, color: &str) {
+        self.mark_profile_colour_op_for(
+            self.engine.instance_id(),
+            self.engine.history_state_id(),
+            op_id,
+            color,
+        );
+    }
+
+    /// Record that `op_id` took an explicit custom or cleared colour at the current history state.
+    pub(crate) fn unmark_profile_colour_op(&mut self, op_id: u64) {
+        let engine_id = self.engine.instance_id();
+        let state_id = self.engine.history_state_id();
+        self.profile_colour_ops
+            .entry(engine_id)
+            .or_default()
+            .entry(op_id)
+            .or_default()
+            .insert(state_id, None);
+    }
+
+    /// Whether `op`'s colour on `engine` is still linked to `profile` (not detached in
+    /// `detached_ops` and not carrying an independent custom colour). Uses history state IDs
+    /// so undo/redo, branching via direct engine calls, and history eviction never confuse a
+    /// restored explicit colour with a later profile colour of the same hex.
+    pub(crate) fn is_colour_linked_to_profile_for(
+        &self,
+        engine: &stencilcraft_engine::Engine,
+        detached_ops: &std::collections::BTreeSet<u64>,
+        op: &stencilcraft_doc::Operation,
+        profile: &operations::Profile,
+        expected_color: &str,
+    ) -> bool {
+        if detached_ops.contains(&op.id)
+            || op.kind != profile.kind
+            || op.settings != profile.settings
+        {
+            return false;
+        }
+        let Some(stored) = op.color.as_deref() else {
+            return true;
+        };
+        if let Some(entry) = self
+            .profile_colour_ops
+            .get(&engine.instance_id())
+            .and_then(|ops| ops.get(&op.id))
+            .and_then(|track| engine.latest_history_match(track))
+        {
+            return match entry {
+                Some(recorded) => stored.eq_ignore_ascii_case(recorded),
+                None => false,
+            };
+        }
+        stored.eq_ignore_ascii_case(expected_color)
+    }
+
+    /// Whether `op`'s colour is still linked to `profile` on the active document.
+    pub(crate) fn is_colour_linked_to_profile(
+        &self,
+        op: &stencilcraft_doc::Operation,
+        profile: &operations::Profile,
+        expected_color: &str,
+    ) -> bool {
+        self.is_colour_linked_to_profile_for(
+            &self.engine,
+            &self.detached_ops,
+            op,
+            profile,
+            expected_color,
+        )
+    }
+
+    /// The colour shown for profile `index`, reflecting an active live colour picker draft.
+    pub(crate) fn preview_profile_colour(&self, index: usize) -> egui::Color32 {
+        if let Some((open_idx, _)) = self.profile_color_popup
+            && open_idx == index
+            && self.color_popup_dirty
+            && self.color_popup_engine == Some(self.engine.instance_id())
+        {
+            return self.color_popup_value;
+        }
+        self.prefs
+            .profiles
+            .get(index)
+            .map(operations::profile_color)
+            .unwrap_or(egui::Color32::WHITE)
+    }
+
+    /// Live preview colour override when an operation or profile colour picker is open
+    /// and dirty on the active document.
+    fn live_operation_colour_override(
+        &self,
+        op: &stencilcraft_doc::Operation,
+    ) -> Option<egui::Color32> {
+        if self.color_popup_engine != Some(self.engine.instance_id()) || !self.color_popup_dirty {
+            return None;
+        }
+        if matches!(self.color_popup, Some((open_id, _)) if open_id == op.id) {
+            return Some(self.color_popup_value);
+        }
+        if let Some((profile_idx, _)) = self.profile_color_popup
+            && let Some(profile) = self.prefs.profiles.get(profile_idx)
+            && self.is_colour_linked_to_profile(op, profile, &profile.color)
+        {
+            return Some(self.color_popup_value);
+        }
+        None
+    }
+
+    /// The colour an operation is shown in: an active colour-picker preview first, then
+    /// its linked profile's colour when its colour is linked to that profile, else its own
+    /// stored colour, else its kind's default.
     pub fn operation_colour(&self, op: &stencilcraft_doc::Operation) -> egui::Color32 {
-        if !self.detached_ops.contains(&op.id)
-            && let Some(profile) = operations::matching_profile(op, &self.prefs.profiles)
+        if let Some(preview) = self.live_operation_colour_override(op) {
+            return preview;
+        }
+        if let Some(profile) = operations::matching_profile(op, &self.prefs.profiles)
+            && self.is_colour_linked_to_profile(op, profile, &profile.color)
         {
             return operations::profile_color(profile);
         }
         stencilcraft_ui_egui::operation_swatch_color(op, self.theme)
     }
 
-    /// The linked operations' display colours, for the canvas.
+    /// Display colour overrides for the canvas: live picker previews and linked operations
+    /// whose colour tracks a profile.
     pub(crate) fn linked_operation_colours(&self) -> Vec<(u64, egui::Color32)> {
         self.engine
             .doc
             .operations
             .iter()
             .filter(|op| {
-                !self.detached_ops.contains(&op.id)
-                    && operations::matching_profile(op, &self.prefs.profiles).is_some()
+                self.live_operation_colour_override(op).is_some()
+                    || operations::matching_profile(op, &self.prefs.profiles).is_some_and(
+                        |profile| self.is_colour_linked_to_profile(op, profile, &profile.color),
+                    )
             })
             .map(|op| (op.id, self.operation_colour(op)))
             .collect()
@@ -590,5 +725,101 @@ mod tests {
         assert_eq!(app.selected_shapes, vec![1]);
         assert!(app.selected_images.is_empty());
         assert_eq!(app.selected_image, None);
+    }
+
+    #[test]
+    fn explicit_custom_operation_colour_survives_cleared_detached_ops_while_none_inherits_profile()
+    {
+        let mut app = StencilApp::new(None);
+        app.run_command(Command::ShapeAddRect {
+            x: 0.0,
+            y: 0.0,
+            width: 10.0,
+            height: 10.0,
+        });
+        let cut = app
+            .prefs
+            .profiles
+            .iter()
+            .position(|p| p.kind == stencilcraft_doc::OperationKind::Cut)
+            .expect("Cut profile");
+        app.prefs.profiles[cut].color = "#ccccff".to_string();
+        let op_id = app.engine.doc.operations[0].id;
+        assert!(app.engine.doc.operations[0].color.is_none());
+        let lilac = egui::Color32::from_rgb(0xcc, 0xcc, 0xff);
+        assert_eq!(app.operation_colour(&app.engine.doc.operations[0]), lilac);
+
+        // Give the operation an explicit custom colour, then simulate reopening (detached_ops empty).
+        app.run_command(Command::Document(DocumentCommand::OperationSetColor {
+            id: op_id,
+            color: Some("#ff00aa".to_string()),
+        }));
+        app.detached_ops.clear();
+        let custom = egui::Color32::from_rgb(0xff, 0x00, 0xaa);
+        assert_eq!(app.operation_colour(&app.engine.doc.operations[0]), custom);
+        assert!(app.linked_operation_colours().is_empty());
+    }
+
+    #[test]
+    fn operation_colour_live_preview_and_cancel_leaves_doc_and_detached_untouched() {
+        let mut app = StencilApp::new(None);
+        app.run_command(Command::ShapeAddRect {
+            x: 0.0,
+            y: 0.0,
+            width: 10.0,
+            height: 10.0,
+        });
+        let op_id = app.engine.doc.operations[0].id;
+        let rev_before = app.engine.revision();
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx).unwrap();
+        let mut anchor = None;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            use craft_ui::contract::Show as _;
+            anchor = Some(craft_ui::display::Text::new("anchor").show(ui));
+        });
+        output.textures_delta.clear();
+        let anchor = anchor.expect("anchor");
+        app.color_popup = Some((op_id, anchor));
+        app.color_popup_open = true;
+        app.color_popup_engine = Some(app.engine.instance_id());
+        app.color_popup_value = egui::Color32::from_rgb(0x12, 0x34, 0x56);
+        app.color_popup_dirty = true;
+
+        assert_eq!(
+            app.operation_colour(&app.engine.doc.operations[0]),
+            egui::Color32::from_rgb(0x12, 0x34, 0x56)
+        );
+        assert!(
+            app.linked_operation_colours()
+                .contains(&(op_id, egui::Color32::from_rgb(0x12, 0x34, 0x56)))
+        );
+        assert_eq!(app.engine.revision(), rev_before);
+
+        // Let the popover mount under the Craft runtime before pressing Escape.
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            app.operation_color_popup(ui);
+        });
+        output.textures_delta.clear();
+        assert!(app.color_popup.is_some());
+
+        // Simulate Escape cancel.
+        let mut input = egui::RawInput::default();
+        input.events.push(egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        let mut output = ctx.run_ui(input, |ui| {
+            app.operation_color_popup(ui);
+        });
+        output.textures_delta.clear();
+        assert!(app.color_popup.is_none());
+        assert!(!app.color_popup_dirty);
+        assert!(!app.detached_ops.contains(&op_id));
+        assert!(app.engine.doc.operations[0].color.is_none());
+        assert_eq!(app.engine.revision(), rev_before);
     }
 }

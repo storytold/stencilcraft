@@ -13,8 +13,9 @@ being able to damage the drawing by accident, and the preview shows what will be
 - Make is a flag, `send_mode`, that swaps the inspector. Nothing central says what each mode allows.
 - The G-code preview is a separate panel and is computed with `GcodeSettings::default()`.
 - The "Stop" button stops waiting and skips the remaining rows; it does not stop the machine.
-- Export keeps screen Y (downwards), while the G-code encoder in `craft-machine`, which the app does
-  not use, flips it.
+- G-code export keeps screen Y (downwards), while the encoder in `craft-machine` flips it. The desktop
+  uses only the export for a Grbl laser; `hardware.cut` and `stencilcraft-cli cut` use the encoder, so
+  the same drawing comes out mirrored between the two.
 - `apps/stencilcraft/src/main.rs` is 16,414 lines, about 5,900 of them tests.
 
 ## One rule for settings

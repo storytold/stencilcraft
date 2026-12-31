@@ -128,8 +128,18 @@ documentation of consumer laser/vinyl ecosystem software, cited by URL — never
 - **Shared corpora.** Real-file test oracles (a .dxf from a real user's machine, machine
   G-code dumps) live locally under the gitignored `corpora/` directory, pinned by sha256 —
   never commit large binary fixtures.
+- **Shared widgets** are enforced by clippy and `cargo xtask widgets`. `clippy.toml` carries
+  the suite's list of stock egui widgets, tooltips and raw colour constructors that clippy
+  refuses (the block between `BEGIN craft-design-system` and `END`), followed by
+  StencilCraft's own entries. `cargo xtask widgets` checks that the list is current and holds
+  the literal sizes, named colour constants and style changes in the paths of
+  `design-lint.toml` at the counts in `design-lint.baseline.toml`, which may fall and never
+  rise (`--list` prints them, `--write` records a lower count). Where craft-ui lacks a
+  component, add it to craft-libs. Content that is not chrome, such as a colour read from the
+  document or the canvas palette, keeps its value with a `// design: allow(<reason>)` marker,
+  or an `#[expect(clippy::disallowed_methods, reason = "…")]` for a clippy entry.
 - **Quality gates before every commit:** `cargo xtask ci` (fmt, clippy -D warnings including
-  the no-panic lints, tests, layers). Performance-sensitive work (kerf sweeps, tiling,
+  the no-panic lints, tests, layers, widgets). Performance-sensitive work (kerf sweeps, tiling,
   flatteners) adds a bench run before/after, recorded in the PR description.
 
 ## Layout
@@ -167,7 +177,7 @@ apps/
     # profile_root.rs (settings paths) are not profiles_panel.rs/profile_popovers.rs.
     # The rest of main.rs and why: docs/adr/0002-ui-module-structure.md
   stencilcraft-cli/ # headless: run/kerf/tiling/export, mcp mode
-xtask/              # cargo xtask {ci, layers, fmt, clippy, test}
+xtask/              # cargo xtask {ci, layers, widgets, fmt, clippy, test}
 docs/               # development.md, mcp.md, gaps.md
 examples/           # .stencilcraft samples
 ```

@@ -1,0 +1,40 @@
+# craft-design-lint baseline: finding counts per file and rule.
+# `check --baseline` fails when a count rises; regenerate with `check --write-baseline`.
+
+["apps/stencilcraft/src/distort_tool.rs"]
+"literal-size/vec2" = 1
+
+["apps/stencilcraft/src/framework.rs"]
+style-mutation = 1
+
+["apps/stencilcraft/src/main.rs"]
+"raw-colour/const" = 1
+style-mutation = 1
+
+["apps/stencilcraft/src/measure_tool.rs"]
+"literal-size/vec2" = 1
+
+["apps/stencilcraft/src/new_doc.rs"]
+"literal-size/vec2" = 2
+
+["apps/stencilcraft/src/operation_popovers.rs"]
+"raw-colour/const" = 1
+
+["apps/stencilcraft/src/operations_panel.rs"]
+"raw-colour/const" = 1
+
+["apps/stencilcraft/src/preview_panel.rs"]
+"raw-colour/const" = 1
+
+["apps/stencilcraft/src/print_preview.rs"]
+"literal-size/vec2" = 1
+"raw-colour/const" = 3
+
+["apps/stencilcraft/src/trace_panel.rs"]
+"literal-size/vec2" = 1
+"raw-colour/const" = 1
+
+["crates/ui-egui/src/lib.rs"]
+"literal-size/stroke" = 4
+"literal-size/vec2" = 1
+"raw-colour/const" = 2

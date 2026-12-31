@@ -1308,6 +1308,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-design-lint"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=23104aa32251628b6932b64f77d358001714fc1e#23104aa32251628b6932b64f77d358001714fc1e"
+dependencies = [
+ "dunce",
+ "proc-macro2",
+ "quote",
+ "serde",
+ "serde_json",
+ "syn 2.0.119",
+ "toml",
+ "toml_edit",
+]
+
+[[package]]
 name = "craft-docpath"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=23104aa32251628b6932b64f77d358001714fc1e#23104aa32251628b6932b64f77d358001714fc1e"
@@ -9763,6 +9778,9 @@ checksum = "9440ea3e5aeabb0ac63af70daf835274065238cdd0cec83418f417eae38bacee"
 [[package]]
 name = "xtask"
 version = "0.0.0"
+dependencies = [
+ "craft-design-lint",
+]
 
 [[package]]
 name = "xxhash-rust"

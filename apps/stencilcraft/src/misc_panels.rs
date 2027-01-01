@@ -41,6 +41,14 @@ pub struct TiledExportDraft {
     pub overlap_mm: f64,
     pub marks: bool,
     pub scope: stencilcraft_tiling::TileScope,
+    /// The sheet count (or why there is none) with the settings, engine and revision it was
+    /// worked out for: tiling clips every shape, so it runs once per change, not per frame.
+    counted: Option<(
+        stencilcraft_tiling::SheetOptions,
+        u64,
+        u64,
+        Result<usize, String>,
+    )>,
 }
 
 impl Default for TiledExportDraft {
@@ -52,6 +60,31 @@ impl Default for TiledExportDraft {
             overlap_mm: 10.0,
             marks: true,
             scope: stencilcraft_tiling::TileScope::Page,
+            counted: None,
+        }
+    }
+}
+
+/// The tiled-export settings last exported with, kept in the preferences.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct TiledSheetPrefs {
+    pub sheet_w_mm: f64,
+    pub sheet_h_mm: f64,
+    pub overlap_mm: f64,
+    pub marks: bool,
+    /// Tile Area › Artwork, not the page.
+    pub artwork: bool,
+}
+
+impl Default for TiledSheetPrefs {
+    fn default() -> Self {
+        Self {
+            sheet_w_mm: 300.0,
+            sheet_h_mm: 300.0,
+            overlap_mm: 10.0,
+            marks: true,
+            artwork: false,
         }
     }
 }
@@ -911,6 +944,74 @@ impl StencilApp {
         }
     }
 
+    /// Open File › Export › Tiled SVG Sheets… with the settings last exported with.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open_tiled_export(&mut self) {
+        let used = self.prefs.tiled_sheets;
+        self.tiled_export = TiledExportDraft {
+            open: true,
+            sheet_w_mm: used.sheet_w_mm,
+            sheet_h_mm: used.sheet_h_mm,
+            overlap_mm: used.overlap_mm,
+            marks: used.marks,
+            scope: if used.artwork {
+                stencilcraft_tiling::TileScope::Artwork
+            } else {
+                stencilcraft_tiling::TileScope::Page
+            },
+            counted: None,
+        };
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn tiled_options(&self) -> stencilcraft_tiling::SheetOptions {
+        stencilcraft_tiling::SheetOptions {
+            sheet_w: self.tiled_export.sheet_w_mm,
+            sheet_h: self.tiled_export.sheet_h_mm,
+            overlap_mm: self.tiled_export.overlap_mm,
+            marks: self.tiled_export.marks,
+            scope: self.tiled_export.scope,
+        }
+    }
+
+    /// The kerf-compensated document cut into sheets, and how many shapes extend past the
+    /// page when the page is tiled. No sheet with artwork is an error: nothing would be written.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn tiled_sheets(
+        &self,
+        options: &stencilcraft_tiling::SheetOptions,
+    ) -> Result<(Vec<stencilcraft_doc::Document>, usize), String> {
+        let working = stencilcraft_kerf::apply_for_export(&self.engine.doc, &Default::default())
+            .map_err(|e| e.to_string())?;
+        let past = if options.scope == stencilcraft_tiling::TileScope::Page {
+            stencilcraft_tiling::shapes_past_board(&working)
+        } else {
+            0
+        };
+        let sheets = stencilcraft_tiling::tile_document_with(&working, options)
+            .map_err(|e| e.to_string())?;
+        if sheets.is_empty() {
+            return Err(crate::i18n::t("No sheets contain artwork.").to_string());
+        }
+        Ok((sheets, past))
+    }
+
+    /// How many sheets the dialog's settings give for the document as it is now.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn tiled_export_count(&mut self) -> Result<usize, String> {
+        let options = self.tiled_options();
+        let (engine, revision) = (self.engine.instance_id(), self.engine.revision());
+        if let Some((for_options, for_engine, for_revision, sheets)) = &self.tiled_export.counted
+            && *for_options == options
+            && (*for_engine, *for_revision) == (engine, revision)
+        {
+            return sheets.clone();
+        }
+        let sheets = self.tiled_sheets(&options).map(|(sheets, _)| sheets.len());
+        self.tiled_export.counted = Some((options, engine, revision, sheets.clone()));
+        sheets
+    }
+
     /// File › Export › Tiled SVG Sheets…: configure sheet size, overlap, marks and tile area.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn tiled_export_dialog(&mut self, ui: &mut egui::Ui) {
@@ -937,13 +1038,14 @@ impl StencilApp {
                 - 1.0)
                 .max(0.0),
         );
+        let sheets = self.tiled_export_count();
         let mut open = true;
         let shown = Dialog::new(crate::i18n::t("Export Tiled SVG Sheets"))
             .id_salt("export-tiled-svg-dialog")
             .opened(Bind::bound(&mut open))
             .buttons([
                 FooterButton::new(crate::i18n::t("Export…"), DialogRole::Accept)
-                    .enabled(self.engine.doc.shape_count() > 0),
+                    .enabled(sheets.is_ok()),
                 FooterButton::new(crate::i18n::t("Cancel"), DialogRole::Cancel),
             ])
             .show(ui, |ui, _| {
@@ -1000,6 +1102,21 @@ impl StencilApp {
                 let _ = Checkbox::new(Bind::bound(&mut marks))
                     .label(crate::i18n::t("Include registration marks"))
                     .show(ui);
+                // A live region: the count follows the fields while focus stays in them.
+                let (tone, summary) = match &sheets {
+                    Ok(count) => (
+                        craft_theme::variant::Tone::Neutral,
+                        crate::i18n::fill(
+                            "{count} sheet(s) will be exported",
+                            &[("count", &count.to_string())],
+                        ),
+                    ),
+                    Err(why) => (craft_theme::variant::Tone::Warn, why.clone()),
+                };
+                let _ = craft_ui::notices::Notice::new(tone, summary)
+                    .announce(craft_ui::contract::Politeness::Polite)
+                    .id_salt("tiled-sheet-summary")
+                    .show(ui);
                 if scope == TileScope::Page {
                     let past = stencilcraft_tiling::shapes_past_board(&self.engine.doc);
                     if past > 0 {
@@ -1023,36 +1140,32 @@ impl StencilApp {
         self.tiled_export.scope = scope;
         if shown.output.picked == Some(0) {
             self.tiled_export.open = false;
-            if let Some(dir) = self.picker.folder() {
-                self.export_tiled_svg_to_dir(&dir);
+            if let Some(dir) = self.picker.folder()
+                && self.export_tiled_svg_to_dir(&dir)
+            {
+                // Remembered only once exported with: a cancelled or failed export keeps the old.
+                let used = TiledSheetPrefs {
+                    sheet_w_mm: self.tiled_export.sheet_w_mm,
+                    sheet_h_mm: self.tiled_export.sheet_h_mm,
+                    overlap_mm: self.tiled_export.overlap_mm,
+                    marks: self.tiled_export.marks,
+                    artwork: self.tiled_export.scope == TileScope::Artwork,
+                };
+                if self.prefs.tiled_sheets != used {
+                    self.prefs.tiled_sheets = used;
+                    self.save_prefs();
+                }
             }
         } else if !open || shown.output.closed.is_some() || shown.output.picked == Some(1) {
             self.tiled_export.open = false;
         }
     }
 
+    /// Write `sheet_NN.svg` for every sheet and `preview.svg` into `dir`. True when all of
+    /// them were written.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn export_tiled_svg_to_dir(&mut self, dir: &std::path::Path) {
-        let options = stencilcraft_tiling::SheetOptions {
-            sheet_w: self.tiled_export.sheet_w_mm,
-            sheet_h: self.tiled_export.sheet_h_mm,
-            overlap_mm: self.tiled_export.overlap_mm,
-            marks: self.tiled_export.marks,
-            scope: self.tiled_export.scope,
-        };
-        let tiled = stencilcraft_kerf::apply_for_export(&self.engine.doc, &Default::default())
-            .map_err(|e| e.to_string())
-            .and_then(|working| {
-                let past = if options.scope == stencilcraft_tiling::TileScope::Page {
-                    stencilcraft_tiling::shapes_past_board(&working)
-                } else {
-                    0
-                };
-                stencilcraft_tiling::tile_document_with(&working, &options)
-                    .map(|sheets| (sheets, past))
-                    .map_err(|e| e.to_string())
-            });
-        match tiled {
+    pub fn export_tiled_svg_to_dir(&mut self, dir: &std::path::Path) -> bool {
+        match self.tiled_sheets(&self.tiled_options()) {
             Ok((sheets, past)) => {
                 let mut saved = 0usize;
                 let mut failed = 0usize;
@@ -1080,6 +1193,8 @@ impl StencilApp {
                     &sheets,
                     &stencilcraft_svg::TilePreviewOptions::default(),
                 )
+                // An older preview would show another job beside these sheets.
+                .inspect_err(|_| drop(std::fs::remove_file(&preview_path)))
                 .and_then(|svg| {
                     stencilcraft_import::write_export(&preview_path, svg).map_err(|e| {
                         stencilcraft_svg::SvgError::Write(format!(
@@ -1088,6 +1203,7 @@ impl StencilApp {
                         ))
                     })
                 });
+                let complete = failed == 0 && preview.is_ok();
                 self.status = match (failed, first_error, preview) {
                     (0, _, Ok(())) => format!(
                         "exported {saved} tiled sheets and preview.svg to {}",
@@ -1111,8 +1227,32 @@ impl StencilApp {
                 if let Some(warning) = crate::tiling_past_page_warning(past) {
                     self.status = format!("{}. {warning}", self.status);
                 }
+                // Not removed: the folder is the user's, and the files may not be ours.
+                let leftover = std::fs::read_dir(dir).is_ok_and(|entries| {
+                    entries.flatten().any(|entry| {
+                        entry
+                            .file_name()
+                            .to_str()
+                            .and_then(|name| name.strip_prefix("sheet_")?.strip_suffix(".svg"))
+                            .and_then(|number| number.parse::<usize>().ok())
+                            .is_some_and(|number| number > sheets.len())
+                    })
+                });
+                if leftover {
+                    self.status = format!(
+                        "{}. {}",
+                        self.status,
+                        crate::i18n::t(
+                            "Higher-numbered sheets from an earlier export are still in this folder."
+                        )
+                    );
+                }
+                complete
             }
-            Err(e) => self.status = format!("tiling error: {e}"),
+            Err(e) => {
+                self.status = format!("tiling error: {e}");
+                false
+            }
         }
     }
 
@@ -1496,7 +1636,58 @@ mod tests {
         assert!(dir.join("sheet_02.svg").exists());
         assert!(dir.join("preview.svg").exists());
         assert!(!app.status.contains("extend past"), "{}", app.status);
+        assert!(!app.status.contains("earlier export"), "{}", app.status);
+
+        // Fewer sheets into the same folder: the leftover one is named, not passed over.
+        assert_eq!(app.tiled_export_count(), Ok(2));
+        app.tiled_export.sheet_w_mm = 500.0;
+        assert_eq!(app.tiled_export_count(), Ok(1));
+        assert!(app.export_tiled_svg_to_dir(&dir));
+        assert!(app.status.contains("earlier export"), "{}", app.status);
+        // A gap in the numbers does not hide a leftover.
+        std::fs::rename(dir.join("sheet_02.svg"), dir.join("sheet_07.svg")).unwrap();
+        assert!(app.export_tiled_svg_to_dir(&dir));
+        assert!(app.status.contains("earlier export"), "{}", app.status);
+        std::fs::remove_file(dir.join("sheet_07.svg")).unwrap();
+        assert!(app.export_tiled_svg_to_dir(&dir));
+        assert!(!app.status.contains("earlier export"), "{}", app.status);
+
+        // Nothing on the page: no count, Export is off, and nothing is written.
+        let mut empty = StencilApp::new(None);
+        empty.run_command(Command::ShapeAddRect {
+            x: -500.0,
+            y: -500.0,
+            width: 10.0,
+            height: 10.0,
+        });
+        empty.open_tiled_export();
+        assert!(empty.tiled_export_count().is_err());
+        assert!(!empty.export_tiled_svg_to_dir(&dir.join("none")));
+        assert!(!dir.join("none").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn tiled_export_opens_with_the_settings_last_exported_with() {
+        let mut app = StencilApp::new(None);
+        app.prefs.tiled_sheets = TiledSheetPrefs {
+            sheet_w_mm: 210.0,
+            sheet_h_mm: 297.0,
+            overlap_mm: 5.0,
+            marks: false,
+            artwork: true,
+        };
+        app.tiled_export.sheet_w_mm = 999.0;
+        app.handle_menu_action(TopMenuAction::ExportTiledSvg);
+        let options = app.tiled_options();
+        assert_eq!((options.sheet_w, options.sheet_h), (210.0, 297.0));
+        assert_eq!(options.overlap_mm, 5.0);
+        assert!(!options.marks);
+        assert_eq!(options.scope, stencilcraft_tiling::TileScope::Artwork);
+        // A prefs file from before this field loads with the defaults.
+        let old: crate::UserPrefs = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.tiled_sheets, TiledSheetPrefs::default());
     }
 
     #[test]

@@ -102,6 +102,12 @@ Completed items should be marked here only when behavior is usable end-to-end.
 
 ## Progress log
 
+- 2026-12-28 — File › Export › Tiled SVG Sheets… shows how many sheets the settings give, or
+  why they cannot be tiled, before anything is written, and opens with the settings last
+  exported with (#342). Export is off when no sheet would hold artwork, a preview that cannot
+  be drawn no longer leaves an older `preview.svg` behind, and the status line says when
+  higher-numbered sheets from an earlier export remain in the folder. Measured by unit tests
+  of the export and the dialog state; the window itself was not run.
 - 2026-12-24 — Tools › Barcode and QR code places Code 128 or QR artwork in one undo step
   (#338). The `generate_barcode` MCP tool and `generate.barcode` command use the same
   geometry. Adjacent dark modules share a contour so the cutter skips internal edges.

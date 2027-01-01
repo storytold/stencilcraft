@@ -275,6 +275,8 @@ pub struct UserPrefs {
     pub gcode_preview_dim: f32,
     /// Profile settings apply straight away, without the shape-count question.
     pub suppress_profile_apply_confirm: bool,
+    /// File › Export › Tiled SVG Sheets…: the settings last exported with.
+    pub tiled_sheets: misc_panels::TiledSheetPrefs,
 }
 
 /// A profile Apply held behind the shape-count question: the settings to commit, how many
@@ -408,6 +410,7 @@ impl Default for UserPrefs {
             profiles_version: PROFILE_MODEL_VERSION,
             gcode_preview_dim: 0.35,
             suppress_profile_apply_confirm: false,
+            tiled_sheets: misc_panels::TiledSheetPrefs::default(),
         }
     }
 }
@@ -6057,9 +6060,7 @@ impl StencilApp {
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
-            TopMenuAction::ExportTiledSvg => {
-                self.tiled_export.open = true;
-            }
+            TopMenuAction::ExportTiledSvg => self.open_tiled_export(),
             TopMenuAction::Undo => self.perform_undo(),
             TopMenuAction::Redo => self.perform_redo(),
             TopMenuAction::Duplicate => self.duplicate_selection(),

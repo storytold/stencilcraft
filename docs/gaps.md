@@ -55,7 +55,9 @@ clean-room posture for studying Silhouette Studio and Cricut Design Space.
    number of affected shapes when geometry extends past the page edge), and all three also
    support tiling the visible artwork's bounds instead (`--tile-bounds artwork` /
    `bounds: "artwork"` / Tile Area › Artwork), with configurable sheet size, overlap and
-   marks in the desktop export dialog.
+   marks in the desktop export dialog, which shows the sheet count first and remembers the
+   settings last exported with. Sheets left in the folder by an earlier, larger export are
+   reported, not removed.
 4. **G-code**: feed, cut and engrave power, repeated passes with an optional power
    ramp, and the `M4`/`M3` laser-mode switch are settable (`--feed`, `--power`,
    `--engrave-power`, `--passes`, `--ramp`, `--laser-mode`, and the same knobs on

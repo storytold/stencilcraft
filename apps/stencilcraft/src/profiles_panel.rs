@@ -728,6 +728,10 @@ fn profile_row_summary(
 pub(crate) mod tests {
     use super::*;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test names the colour it expects"
+    )]
     pub(crate) const RED: egui::Color32 = egui::Color32::from_rgb(0xff, 0x00, 0x00);
 
     /// An app whose profile 0's colour popover is open with an uncommitted red edit,

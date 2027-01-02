@@ -7,6 +7,9 @@ license = "MIT OR Apache-2.0"
 rust-version = "1.95"
 description = "StencilCraft automation: ci, layers, fmt, clippy, test"
 
+[dependencies]
+craft-design-lint.workspace = true
+
 [lints.rust]
 unsafe_code = "deny"
 

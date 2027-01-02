@@ -485,6 +485,10 @@ impl StencilApp {
                         .iter()
                         .map(|p| view.world_to_screen(*p))
                         .collect();
+                    #[expect(
+                        clippy::disallowed_methods,
+                        reason = "a veil drawn over the user's image on the canvas, not chrome"
+                    )]
                     painter.with_draw(|draw| {
                         draw.data_fill(
                             &craft_ui::primitives::PaintShape::Polygon(quad),
@@ -780,6 +784,10 @@ impl StencilApp {
                         for (i, (colour, traced)) in draft.palette.iter_mut().enumerate() {
                             Row::new().show(ui, |ui, _| {
                                 let [r, g, b] = *colour;
+                                #[expect(
+                                    clippy::disallowed_methods,
+                                    reason = "a colour found in the user's image"
+                                )]
                                 crate::panels::colour_sample(ui, egui::Color32::from_rgb(r, g, b));
                                 let label =
                                     format!("{} {}", i + 1, stencilcraft_raster::hex(*colour));

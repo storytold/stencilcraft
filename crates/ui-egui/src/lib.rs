@@ -223,6 +223,10 @@ pub struct CanvasOptions {
 }
 
 /// The page's fill: Page Setup's colour (else `board`) with its transparency.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the page fill is the document's Page Setup colour"
+)]
 pub fn page_fill(board: egui::Color32, options: &CanvasOptions) -> egui::Color32 {
     let [r, g, b] = options
         .page_colour
@@ -318,6 +322,10 @@ pub struct Palette {
 }
 
 impl Palette {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the canvas palette is the drawn workspace (mat, sheet, cut lines), not chrome"
+    )]
     pub fn for_theme(theme: ColorTheme) -> Self {
         match theme {
             ColorTheme::Dark => Self {
@@ -356,6 +364,10 @@ impl Palette {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the canvas palette is the drawn workspace (mat, sheet, cut lines), not chrome"
+)]
 impl Tokens {
     /// Dark-theme canvas hues, after the reference cutting-software dark look: mid-grey
     /// pasteboard around charcoal craft `pro` chrome, a light-grey mat and a white page, so the
@@ -781,6 +793,10 @@ fn kind_token_color(kind: stencilcraft_doc::OperationKind, palette: Palette) -> 
 /// The colour an operation row's swatch shows: the operation's stored colour
 /// when it parses, else the kind's token colour — the same fallback the canvas
 /// paint uses in [`shape_visual`]. Colour is display/filter only, never identity.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "an operation's own colour, read from the document"
+)]
 pub fn operation_swatch_color(
     op: &stencilcraft_doc::Operation,
     theme: ColorTheme,
@@ -801,6 +817,10 @@ pub fn operation_swatch_color(
 /// operation in `Document::operations`) and the view. The operation's material
 /// colour overrides the kind token when set (and parseable); an unparseable
 /// colour falls back to the token, never panics.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "an operation's own colour, read from the document"
+)]
 fn shape_visual(
     doc: &stencilcraft_doc::Document,
     shape_id: u64,
@@ -915,6 +935,10 @@ fn paint_kerf_source_overlay(
 }
 
 /// The ink of a guide layer's lines.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "guide lines are drawn on the canvas with the artwork, not chrome"
+)]
 pub const GUIDE_LAYER_INK: egui::Color32 = egui::Color32::from_rgb(140, 146, 158);
 
 /// Paint the board, mat, grid and visible artwork through the shared content painter.
@@ -963,6 +987,10 @@ pub fn paint_document(
     // far enough apart, drawn only over the board as hairlines.
     if options.show_grid {
         let spacing = doc.grid.spacing_mm;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the grid colours are read from the document"
+        )]
         let colour = |c: Option<[u8; 3]>| {
             c.map_or(palette.grid, |[r, g, b]| egui::Color32::from_rgb(r, g, b))
         };
@@ -1369,6 +1397,10 @@ fn paint_registration_marks(
     four: bool,
     compact_art: Option<kurbo::Rect>,
 ) {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "registration marks are printed artwork: near black or near white against the sheet"
+    )]
     let mark_color = match palette.board {
         c if c.r() > 140 => egui::Color32::from_gray(24),
         _ => egui::Color32::from_gray(230),
@@ -1848,6 +1880,7 @@ pub fn paint_texture_quad(
 }
 
 /// A `#rrggbb` (or `#rgb`) colour, if well formed.
+#[expect(clippy::disallowed_methods, reason = "a colour read from the document")]
 pub fn parse_hex_colour(hex: &str) -> Option<egui::Color32> {
     let [r, g, b] = stencilcraft_doc::canvas::parse_hex_color(hex)?;
     Some(egui::Color32::from_rgb(r, g, b))
@@ -2425,6 +2458,10 @@ mod fill_tests {
     use super::*;
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test names the colour it expects"
+    )]
     fn even_odd_fill_leaves_holes_and_respects_clip() {
         let square = |a: f32, b: f32| {
             vec![
@@ -2457,6 +2494,10 @@ mod fill_tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test names the colour it expects"
+    )]
     fn an_assigned_shape_keeps_its_artwork_fill_in_normal_view() {
         use stencilcraft_testkit::simple_square;
         let mut doc = simple_square();
@@ -3027,6 +3068,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test names the colour it expects"
+    )]
     fn gcode_preview_draws_only_paths_with_two_points() {
         use super::{GcodePreviewPath, paint_gcode_preview};
         let colour = egui::Color32::from_rgb(10, 20, 30);
@@ -3389,6 +3434,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test names the colour it expects"
+    )]
     fn grid_lines_take_their_primary_and_secondary_colours() {
         let mut doc = stencilcraft_doc::Document::default();
         doc.board.width_mm = 40.0;

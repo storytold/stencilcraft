@@ -737,6 +737,10 @@ fn a_linked_operation_is_shown_in_its_profiles_colour() {
         .position(|p| p.kind == stencilcraft_doc::OperationKind::Cut)
         .expect("a Cut profile");
     app.prefs.profiles[cut].color = "#ccccff".to_string();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test names the colour it expects"
+    )]
     let lilac = egui::Color32::from_rgb(0xcc, 0xcc, 0xff);
     let op = app.engine.doc.operations[0].clone();
     // The operation carries no colour of its own, yet it is linked to the profile.

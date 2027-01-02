@@ -14,7 +14,7 @@ packaging/linux/install-flatpak.sh             # build and install as a user Fla
 Quality gates before every commit:
 
 ```sh
-cargo xtask ci    # fmt --check, clippy -D warnings, tests, layering
+cargo xtask ci    # fmt --check, clippy -D warnings, tests, layering, shared widgets
 ```
 
 The no-panic clippy lints are workspace-level (`unwrap_used`, `expect_used`, `panic`,

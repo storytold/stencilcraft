@@ -8468,6 +8468,7 @@ impl StencilApp {
                 if dim > 0.0 {
                     let bg = stencilcraft_ui_egui::Palette::for_theme(self.theme).canvas_bg;
                     let alpha = (dim * 255.0).round() as u8;
+                    #[expect(clippy::disallowed_methods, reason = "the preview scrim is the canvas colour at the dimming the user chose")]
                     let scrim =
                         egui::Color32::from_rgba_unmultiplied(bg.r(), bg.g(), bg.b(), alpha);
                     painter.with_draw(|draw| {
